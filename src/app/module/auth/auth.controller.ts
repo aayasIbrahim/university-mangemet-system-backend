@@ -7,6 +7,12 @@ import { AuthService } from "./auth.service";
 import { AppError } from "../../utils/AppError";
 import config from "../../config";
 
+const authCookieOptions = {
+  httpOnly: true,
+  secure: config.node_env !== "development",
+  sameSite: config.node_env === "development" ? ("lax" as const) : ("none" as const),
+};
+
 const registerStudent = catchAsync(async (req: Request, res: Response) => {
   const payload = req.body;
   await AuthService.registerStudent(payload);
@@ -27,15 +33,11 @@ const verifyStudentEmail = catchAsync(async (req: Request, res: Response) => {
   const { accessToken, refreshToken, user, studentProfile } = result;
 
   res.cookie("accessToken", accessToken, {
-    httpOnly: true,
-    secure: config.node_env !== "development",
-    sameSite: config.node_env === "development" ? "lax" : "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
   });
   res.cookie("refreshToken", refreshToken, {
-    httpOnly: true,
-    secure: config.node_env !== "development",
-    sameSite: config.node_env === "development" ? "lax" : "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
   });
 
@@ -58,15 +60,11 @@ const loginUser = catchAsync(async (req: Request, res: Response) => {
   const { accessToken, refreshToken } = result;
 
   res.cookie("accessToken", accessToken, {
-    httpOnly: true,
-    secure: config.node_env !== "development",
-    sameSite: config.node_env === "development" ? "lax" : "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
   });
   res.cookie("refreshToken", refreshToken, {
-    httpOnly: true,
-    secure: config.node_env !== "development",
-    sameSite: config.node_env === "development" ? "lax" : "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
   });
 
@@ -106,15 +104,11 @@ const refreshToken = catchAsync(async (req: Request, res: Response) => {
   const { accessToken, refreshToken: newRefreshToken } = result;
 
   res.cookie("accessToken", accessToken, {
-    httpOnly: true,
-    secure: false,
-    sameSite: "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
   });
   res.cookie("refreshToken", newRefreshToken, {
-    httpOnly: true,
-    secure: false,
-    sameSite: "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
   });
 
@@ -160,15 +154,11 @@ const googleLogin = catchAsync(async (req: Request, res: Response) => {
   const { accessToken, refreshToken } = result;
 
   res.cookie("accessToken", accessToken, {
-    httpOnly: true,
-    secure: false,
-    sameSite: "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
   });
   res.cookie("refreshToken", refreshToken, {
-    httpOnly: true,
-    secure: false,
-    sameSite: "none",
+    ...authCookieOptions,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
   });
 
@@ -183,8 +173,8 @@ const googleLogin = catchAsync(async (req: Request, res: Response) => {
   });
 });
 const logOut = catchAsync(async (req: Request, res: Response) => {
-  res.clearCookie("accessToken");
-  res.clearCookie("refreshToken");
+  res.clearCookie("accessToken", authCookieOptions);
+  res.clearCookie("refreshToken", authCookieOptions);
   sendResponse(res, {
     statusCode: httpStatus.OK,
     success: true,

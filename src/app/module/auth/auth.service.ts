@@ -139,9 +139,11 @@ const verifyStudentEmail = async (payload: IVerifyEmailPayload) => {
   }
 
   const otpKey = `student-registration-otp:${email}`;
+  if (config.node_env === "development") {
+    console.log(`[DEV MODE] OTP Key for ${email}: ${otpKey}`);
+  }
 
   const redisOtp = await redisClient.get(otpKey);
-  console.log({ redisOtp });
 
   if (!redisOtp) {
     throw new AppError(httpStatus.BAD_REQUEST, "Invalid OTP");
