@@ -4,24 +4,30 @@ import { catchAsync } from "../utils/catchAsync";
 import httpStatus from "http-status";
 import { AppError } from "../utils/AppError";
 
-export const validateRequest = (zodSchema: z.ZodObject) => {
-  return catchAsync((req: Request, res: Response, next: NextFunction) => {
-    // const payload = req.body ? req.body : {}
-    const payload = req.body ?? {};
+type RequestPart = "body" | "query" | "params";
 
-    const result = zodSchema.safeParse(payload);
+export const validateRequest = (
+  zodSchema: z.ZodObject<z.ZodRawShape>,
+  part: RequestPart = "body",
+) => {
+  return catchAsync((req: Request, res: Response, next: NextFunction) => {
+    const result = zodSchema.safeParse(req[part] ?? {});
 
     if (!result.success) {
-      console.log(result.error);
-      console.log(result.error.issues);
-
       throw new AppError(
         httpStatus.BAD_REQUEST,
         result.error.issues[0].message,
       );
     }
 
-    req.body = result.data;
+    // Express 5 exposes req.query as a read-only getter, so validated query
+    // values are not written back. Controllers/services already coerce their
+    // own query values. Body and params are safe to replace.
+    if (part === "body") {
+      req.body = result.data;
+    } else if (part === "params") {
+      req.params = result.data as Request["params"];
+    }
 
     next();
   });

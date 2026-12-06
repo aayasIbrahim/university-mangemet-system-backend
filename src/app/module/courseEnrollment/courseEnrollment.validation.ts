@@ -13,8 +13,8 @@ import { z } from 'zod';
 //   }),
 // });
 
-const UpdateEnrollmentMarksZodSchema = z.object({
-  body: z.object({
+const UpdateEnrollmentMarksZodSchema = z
+  .object({
     classTestsMark: z
       .number( 'Class Test score metric must be a numeric value' )
       .min(0, 'Scores cannot scale below absolute zero (0.00)')
@@ -38,10 +38,11 @@ const UpdateEnrollmentMarksZodSchema = z.object({
       .min(0, 'Scores cannot scale below absolute zero (0.00)')
       .max(100, 'Individual composite weights cannot exceed institutional ceilings (100.00)')
       .optional(),
-  }).refine((data) => Object.keys(data).length > 0, {
-    message: "At least one operational marking component parameter must be passed during update sequence context.",
-  }),
-});
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message:
+      "At least one operational marking component parameter must be passed during update sequence context.",
+  });
 
 export const CourseEnrollmentValidation = {
   // EnrollInCourseZodSchema,

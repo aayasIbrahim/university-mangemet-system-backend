@@ -20,6 +20,29 @@ import {
   generateZodCompliantPassword,
 } from "./studentApplication.utils";
 import { IApplyStudentApplication } from "./studentApplication.interface";
+import {
+  assertOtpAttemptsAllowed,
+  registerOtpFailure,
+  resetOtpAttempts,
+} from "../../utils/otp";
+
+const uploadBufferToCloudinary = (buffer?: Buffer) =>
+  new Promise<UploadApiResponse>((resolve, reject) => {
+    cloudinary.uploader
+      .upload_stream({ resource_type: "auto" }, (error, result) => {
+        if (error) return reject(error);
+        if (!result) {
+          return reject(
+            new AppError(
+              httpStatus.INTERNAL_SERVER_ERROR,
+              "No result returned from Cloudinary",
+            ),
+          );
+        }
+        resolve(result);
+      })
+      .end(buffer);
+  });
 
 const apply = async (
   payload: IApplyStudentApplication,
@@ -42,73 +65,29 @@ const apply = async (
       select: { id: true },
     }),
   ]);
-  if (existingUser)
-    throw new AppError(
-      httpStatus.CONFLICT,
-      "An account already exists with this email.",
-    );
   if (existingApplication?.status === StudentApplicationStatus.PENDING)
     throw new AppError(
       httpStatus.CONFLICT,
       "An application is already pending for this email.",
     );
+  if (existingApplication?.status === StudentApplicationStatus.APPROVED)
+    throw new AppError(
+      httpStatus.CONFLICT,
+      "An account has already been approved for this email.",
+    );
+  if (existingUser && !existingApplication)
+    throw new AppError(
+      httpStatus.CONFLICT,
+      "An account already exists with this email.",
+    );
   if (!program)
     throw new AppError(httpStatus.NOT_FOUND, "Active program not found.");
-  const resumeUploadResult = await new Promise<UploadApiResponse>(
-    (resolve, reject) => {
-      cloudinary.uploader
-        .upload_stream(
-          {
-            resource_type: "auto",
-          },
-
-          async (error, result) => {
-            if (error) {
-              return reject(error);
-            }
-
-            if (!result) {
-              return reject(
-                new AppError(
-                  httpStatus.INTERNAL_SERVER_ERROR,
-                  "No result returned from Cloudinary",
-                ),
-              );
-            }
-
-            resolve(result);
-          },
-        )
-        .end(resume?.buffer);
-    },
-  );
-
-  console.log({ resumeUploadResult });
+  const resumeUploadResult = resume
+    ? await uploadBufferToCloudinary(resume.buffer)
+    : null;
 
   const additionalFilesUploadResults = await Promise.all(
-    additionalFiles.map((file) => {
-      return new Promise<UploadApiResponse>((resolve, reject) => {
-        cloudinary.uploader
-          .upload_stream(
-            {
-              resource_type: "auto",
-            },
-
-            async (error, result) => {
-              if (error) {
-                return reject(error);
-              }
-
-              if (!result) {
-                return reject(new Error("No result returned from Cloudinary"));
-              }
-
-              resolve(result);
-            },
-          )
-          .end(file.buffer);
-      });
-    }),
+    additionalFiles.map((file) => uploadBufferToCloudinary(file.buffer)),
   );
 
   const randomStudentPassword = generateZodCompliantPassword();
@@ -118,53 +97,100 @@ const apply = async (
     Number(config.bcrypt_salt_rounds),
   );
 
-  const studentApplication = await prisma.user.create({
-    data: {
-      email,
-      firstName: payload.user.firstName,
-      middleName: payload.user.middleName || null,
-      lastName: payload.user.lastName,
-      phone: payload.user.phone || null,
-      password: passwordHash,
-      role: Role.STUDENT,
-      needPasswordChange: true,
-      status: UserStatus.ACTIVE,
+  const applicationData = {
+    firstName: payload.user.firstName,
+    middleName: payload.user.middleName || null,
+    lastName: payload.user.lastName,
+    email,
+    phone: payload.user.phone || null,
+    passwordHash,
+    programId: payload.studentApplication.programId,
+    batch: payload.studentApplication.batch,
+    address: payload.studentApplication.address,
+    emergencyPhone: payload.studentApplication.emergencyPhone || null,
+    resume: resumeUploadResult?.secure_url ?? null,
+    resumePublicId: resumeUploadResult?.public_id ?? null,
+    additionalFiles: additionalFilesUploadResults.map((file) => ({
+      url: file.secure_url,
+      publicId: file.public_id,
+    })),
+  };
 
-      studentApplication: {
-        create: {
-          applicationNo,
+  let studentApplication: { applicationNo: string; email: string };
+
+  if (existingUser && existingApplication) {
+    // A previously rejected applicant is allowed to submit a fresh application.
+    studentApplication = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: existingUser.id },
+        data: {
           firstName: payload.user.firstName,
           middleName: payload.user.middleName || null,
           lastName: payload.user.lastName,
-          email,
           phone: payload.user.phone || null,
-          passwordHash: passwordHash,
-          programId: payload.studentApplication.programId,
-          batch: payload.studentApplication.batch,
-          address: payload.studentApplication.address,
-          emergencyPhone: payload.studentApplication.emergencyPhone || null,
-          resume: resumeUploadResult.secure_url,
-          resumePublicId: resumeUploadResult.public_id,
-          additionalFiles: additionalFilesUploadResults.map((file) => ({
-            url: file.secure_url,
-            publicId: file.public_id,
-          })),
+          password: passwordHash,
+          needPasswordChange: true,
+          status: UserStatus.ACTIVE,
+          isDeleted: false,
+          deletedAt: null,
+          emailVerified: false,
+          emailVerifiedAt: null,
         },
-      },
-    },
-    include: {
-      studentApplication: {
+      });
+
+      return tx.studentApplication.update({
+        where: { id: existingApplication.id },
+        data: {
+          ...applicationData,
+          status: StudentApplicationStatus.PENDING,
+          emailVerified: false,
+          verifiedAt: null,
+          rejectionReason: null,
+          reviewedById: null,
+          reviewedAt: null,
+        },
         select: {
           applicationNo: true,
           email: true,
         },
+      });
+    });
+  } else {
+    const createdUser = await prisma.user.create({
+      data: {
+        email,
+        firstName: payload.user.firstName,
+        middleName: payload.user.middleName || null,
+        lastName: payload.user.lastName,
+        phone: payload.user.phone || null,
+        password: passwordHash,
+        role: Role.STUDENT,
+        needPasswordChange: true,
+        status: UserStatus.ACTIVE,
+
+        studentApplication: {
+          create: {
+            ...applicationData,
+            applicationNo,
+          },
+        },
       },
-    },
-  });
+      include: {
+        studentApplication: {
+          select: {
+            applicationNo: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    studentApplication = createdUser.studentApplication!;
+  }
 
   const expirationSeconds = 60 * 60;
 
-  const otpKey = `student-application-otp:${payload.user.email}`;
+  const otpKey = `student-application-otp:${email}`;
   const otpValue = crypto.randomInt(100000, 1000000).toString();
 
   await redisClient.set(otpKey, otpValue, {
@@ -216,9 +242,17 @@ const verifyEmail = async (emailInput: string, otp: string) => {
       httpStatus.BAD_REQUEST,
       "This application is no longer pending.",
     );
+  await assertOtpAttemptsAllowed("student-application", email);
+
   const savedOtp = await redisClient.get(`student-application-otp:${email}`);
-  if (!savedOtp || savedOtp !== otp)
-    throw new AppError(httpStatus.BAD_REQUEST, "Invalid or expired OTP.");
+  if (!savedOtp || savedOtp !== otp) {
+    await registerOtpFailure("student-application", email);
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Invalid or expired OTP.",
+    );
+  }
+  await resetOtpAttempts("student-application", email);
   await redisClient.del(`student-application-otp:${email}`);
   return prisma.studentApplication.update({
     where: { id: application.id },
@@ -273,25 +307,38 @@ const approve = async (applicationId: string, reviewerId: string) =>
       );
     }
 
-    const user = await tx.user.create({
+    const user = await tx.user.update({
+      where: { id: application.userId },
       data: {
         firstName: application.firstName,
         middleName: application.middleName,
         lastName: application.lastName,
-        email: application.email,
-        password: application.passwordHash,
         phone: application.phone,
+        password: application.passwordHash,
         role: Role.STUDENT,
         status: UserStatus.ACTIVE,
+        isDeleted: false,
+        deletedAt: null,
         emailVerified: true,
         emailVerifiedAt: application.verifiedAt || new Date(),
         studentProfile: {
-          create: {
-            studentIdNo,
-            batch: application.batch,
-            address: application.address,
-            emergencyPhone: application.emergencyPhone,
-            programId: application.programId,
+          upsert: {
+            create: {
+              studentIdNo,
+              batch: application.batch,
+              address: application.address,
+              emergencyPhone: application.emergencyPhone,
+              programId: application.programId,
+            },
+            update: {
+              studentIdNo,
+              batch: application.batch,
+              address: application.address,
+              emergencyPhone: application.emergencyPhone,
+              programId: application.programId,
+              isDeleted: false,
+              deletedAt: null,
+            },
           },
         },
       },

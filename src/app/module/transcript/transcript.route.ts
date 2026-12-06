@@ -19,16 +19,16 @@ router.get(
   TranscriptController.getAllTranscript,
 );
 
-router.get(
-  "/:transcriptId",
-  auth(...staffRoles, Role.INSTRUCTOR, Role.STUDENT),
-  TranscriptController.getSingleTranscript,
-);
+router.get("/my", auth(Role.STUDENT), TranscriptController.getMyTranscripts);
 router.patch(
   "/:transcriptId/publish",
   auth(...staffRoles),
   TranscriptController.publishTranscript,
 );
-router.get("/my", auth(Role.STUDENT), TranscriptController.getMyTranscripts);
+router.get(
+  "/:transcriptId",
+  auth(...staffRoles, Role.INSTRUCTOR, Role.STUDENT),
+  TranscriptController.getSingleTranscript,
+);
 
 export const TranscriptRoutes = router;

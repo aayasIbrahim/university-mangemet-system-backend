@@ -5,7 +5,7 @@ import { sendResponse } from "../../utils/sendResponse";
 import { TranscriptService } from "./transcript.service";
 
 const generateTranscript = catchAsync(async (req: Request, res: Response) => {
-  const studentId = req.user?.userId;
+  const studentId = req.params.studentId as string;
   const semesterId = req.body.semesterId;
   const result = await TranscriptService.generateTranscript(
     studentId as string,
@@ -24,13 +24,15 @@ const getAllTranscript = catchAsync(async (req: Request, res: Response) => {
     statusCode: httpStatus.OK,
     success: true,
     message: "Transcripts fetched successfully.",
-    data: result,
+    data: result.data,
+    meta: result.meta,
   });
 });
 
 const getSingleTranscript = catchAsync(async (req: Request, res: Response) => {
   const result = await TranscriptService.getSingleTranscript(
     req.params.transcriptId as string,
+    req.user,
   );
   sendResponse(res, {
     statusCode: httpStatus.OK,
@@ -60,7 +62,8 @@ const getMyTranscripts = catchAsync(async (req: Request, res: Response) => {
     statusCode: httpStatus.OK,
     success: true,
     message: "Transcripts fetched successfully.",
-    data: student,
+    data: student.data,
+    meta: student.meta,
   });
 });
 

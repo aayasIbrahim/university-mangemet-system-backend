@@ -147,6 +147,8 @@ const seedRoleUser = async (user: {
       status: UserStatus.ACTIVE,
       isActive: true,
       isDeleted: false,
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
       password: hashedPassword,
     },
     create: {

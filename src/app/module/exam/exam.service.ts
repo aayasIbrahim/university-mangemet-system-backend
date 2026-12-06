@@ -3,17 +3,57 @@ import {
   ExamStatus,
   ExamType,
   EnrollmentStatus,
+  Role,
 } from "../../../generated/prisma/enums";
 import { ExamWhereInput } from "../../../generated/prisma/models";
 import { prisma } from "../../lib/prisma";
+import { RequestUser } from "../../middleware/checkAuth";
 import { IQuery } from "../../interfaces";
 import { AppError } from "../../utils/AppError";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 import {
   ICreateExamPayload,
   IExamMarkPayload,
   ISubmitExamMarksPayload,
   IUpdateExamPayload,
 } from "./exam.interface";
+
+const resolveStudentProfile = async (userId: string) => {
+  const student = await prisma.studentProfile.findFirst({
+    where: { userId, isDeleted: false },
+    select: { id: true },
+  });
+
+  if (!student) {
+    throw new AppError(httpStatus.NOT_FOUND, "Student profile not found.");
+  }
+
+  return student;
+};
+
+const assertStudentEnrolledInExamSection = async (
+  studentId: string,
+  sectionId: string,
+) => {
+  const enrollment = await prisma.courseEnrollment.findFirst({
+    where: {
+      sectionId,
+      studentId,
+      status: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.COMPLETED] },
+    },
+    select: { id: true },
+  });
+
+  if (!enrollment) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "You are not enrolled in the section for this exam.",
+    );
+  }
+};
 
 const createExam = async (payload: ICreateExamPayload) => {
   const section = await prisma.section.findUnique({
@@ -80,14 +120,39 @@ const createExam = async (payload: ICreateExamPayload) => {
   });
 };
 
-const getAllExams = async (query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "examDate";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+const getAllExams = async (query: IQuery, requestUser: RequestUser) => {
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "createdAt",
+      "updatedAt",
+      "examDate",
+      "startTime",
+      "endTime",
+      "totalMarks",
+      "weightage",
+      "status",
+    ],
+    defaultSortBy: "examDate",
+  });
 
   const andConditions: ExamWhereInput[] = [];
+
+  if (requestUser.role === Role.STUDENT) {
+    const student = await resolveStudentProfile(requestUser.userId);
+    const enrollments = await prisma.courseEnrollment.findMany({
+      where: {
+        studentId: student.id,
+        status: { in: [EnrollmentStatus.ENROLLED, EnrollmentStatus.COMPLETED] },
+      },
+      select: { sectionId: true },
+      distinct: ["sectionId"],
+    });
+
+    andConditions.push({
+      sectionId: { in: enrollments.map((item) => item.sectionId) },
+    });
+  }
 
   if (query.searchTerm) {
     andConditions.push({
@@ -145,16 +210,11 @@ const getAllExams = async (query: IQuery) => {
 
   return {
     data,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 
-const getSingleExam = async (examId: string) => {
+const getSingleExam = async (examId: string, requestUser: RequestUser) => {
   const exam = await prisma.exam.findUnique({
     where: { id: examId },
     include: {
@@ -199,14 +259,42 @@ const getSingleExam = async (examId: string) => {
     throw new AppError(httpStatus.NOT_FOUND, "Exam not found.");
   }
 
+  if (requestUser.role === Role.STUDENT) {
+    const student = await resolveStudentProfile(requestUser.userId);
+    await assertStudentEnrolledInExamSection(student.id, exam.sectionId);
+
+    return {
+      ...exam,
+      marks: exam.marks.filter((mark) => mark.studentId === student.id),
+    };
+  }
+
   return exam;
 };
 
-const updateExam = async (examId: string, payload: IUpdateExamPayload) => {
+const updateExam = async (
+  examId: string,
+  payload: IUpdateExamPayload,
+  requestUser: RequestUser,
+) => {
   const existingExam = await prisma.exam.findUnique({ where: { id: examId } });
 
   if (!existingExam) {
     throw new AppError(httpStatus.NOT_FOUND, "Exam not found to update.");
+  }
+
+  if (requestUser.role === Role.INSTRUCTOR) {
+    const instructor = await prisma.instructorProfile.findFirst({
+      where: { userId: requestUser.userId, status: "ACTIVE" },
+      select: { id: true },
+    });
+
+    if (instructor?.id !== existingExam.instructorId) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You can only update exams assigned to you.",
+      );
+    }
   }
 
   const examDate = payload.examDate ? new Date(payload.examDate) : undefined;
@@ -245,11 +333,32 @@ const updateExam = async (examId: string, payload: IUpdateExamPayload) => {
   });
 };
 
-const deleteExam = async (examId: string) => {
+const deleteExam = async (examId: string, requestUser: RequestUser) => {
   const exam = await prisma.exam.findUnique({ where: { id: examId } });
 
   if (!exam) {
     throw new AppError(httpStatus.NOT_FOUND, "Exam not found to delete.");
+  }
+
+  if (requestUser.role === Role.INSTRUCTOR) {
+    const instructor = await prisma.instructorProfile.findFirst({
+      where: { userId: requestUser.userId, status: "ACTIVE" },
+      select: { id: true },
+    });
+
+    if (instructor?.id !== exam.instructorId) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You can only delete exams assigned to you.",
+      );
+    }
+  }
+
+  if (exam.status === ExamStatus.PUBLISHED) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "A published exam cannot be deleted.",
+    );
   }
 
   await prisma.exam.delete({ where: { id: examId } });
@@ -259,12 +368,12 @@ const deleteExam = async (examId: string) => {
 
 const submitExamMarks = async (
   examId: string,
-  instructorId: string,
+  requestUser: RequestUser,
   payload: ISubmitExamMarksPayload,
 ) => {
   const exam = await prisma.exam.findUnique({
     where: { id: examId },
-    select: { id: true, sectionId: true, status: true },
+    select: { id: true, sectionId: true, status: true, instructorId: true },
   });
 
   if (!exam) {
@@ -277,6 +386,25 @@ const submitExamMarks = async (
       "Published exams cannot be modified.",
     );
   }
+
+  const requestingInstructor = await prisma.instructorProfile.findFirst({
+    where: { userId: requestUser.userId },
+    select: { id: true },
+  });
+
+  if (
+    requestUser.role === Role.INSTRUCTOR &&
+    requestingInstructor?.id !== exam.instructorId
+  ) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "You can only submit marks for exams assigned to you.",
+    );
+  }
+
+  // ExamMark.submittedById references InstructorProfile, not User. Staff
+  // accounts without an instructor profile fall back to the exam's instructor.
+  const submittedById = requestingInstructor?.id ?? exam.instructorId;
 
   const results = await Promise.all(
     payload.marks.map(async (record: IExamMarkPayload) => {
@@ -307,7 +435,7 @@ const submitExamMarks = async (
           obtainedMarks: record.obtainedMarks,
           isAbsent: record.isAbsent ?? false,
           remarks: record.remarks?.trim() || null,
-          submittedById: instructorId,
+          submittedById,
         },
         create: {
           examId,
@@ -315,7 +443,7 @@ const submitExamMarks = async (
           obtainedMarks: record.obtainedMarks,
           isAbsent: record.isAbsent ?? false,
           remarks: record.remarks?.trim() || null,
-          submittedById: instructorId,
+          submittedById,
         },
         include: {
           student: {
@@ -338,15 +466,26 @@ const submitExamMarks = async (
   return results;
 };
 
-const getExamMarks = async (examId: string) => {
-  const exam = await prisma.exam.findUnique({ where: { id: examId } });
+const getExamMarks = async (examId: string, requestUser: RequestUser) => {
+  const exam = await prisma.exam.findUnique({
+    where: { id: examId },
+    select: { id: true, sectionId: true },
+  });
 
   if (!exam) {
     throw new AppError(httpStatus.NOT_FOUND, "Exam not found.");
   }
 
+  const where: { examId: string; studentId?: string } = { examId };
+
+  if (requestUser.role === Role.STUDENT) {
+    const student = await resolveStudentProfile(requestUser.userId);
+    await assertStudentEnrolledInExamSection(student.id, exam.sectionId);
+    where.studentId = student.id;
+  }
+
   return prisma.examMark.findMany({
-    where: { examId },
+    where,
     include: {
       student: {
         select: {

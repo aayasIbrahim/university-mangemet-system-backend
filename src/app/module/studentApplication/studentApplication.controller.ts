@@ -11,9 +11,18 @@ const apply = catchAsync(async (req: Request, res: Response) => {
   const resume = files?.["resume"] ? files["resume"][0] : null;
   const additionalFiles = files?.["additionalFiles"] || [];
 
-  const zodValidationResult = StudentApplicationValidation.apply.safeParse(
-    JSON.parse(req.body.data),
-  );
+  let parsedPayload: unknown;
+  try {
+    parsedPayload = JSON.parse(req.body.data ?? "");
+  } catch {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Application data must be a valid JSON string in the 'data' field.",
+    );
+  }
+
+  const zodValidationResult =
+    StudentApplicationValidation.apply.safeParse(parsedPayload);
 
   if (!zodValidationResult.success) {
     throw new AppError(

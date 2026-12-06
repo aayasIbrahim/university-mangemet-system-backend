@@ -69,6 +69,7 @@ const updateEnrollmentMarks = catchAsync(
     const result = await CourseEnrollmentService.updateEnrollmentMarks(
       enrollmentId as string,
       payload,
+      req.user!,
     );
 
     sendResponse(res, {
@@ -85,6 +86,7 @@ const dropEnrolledCourse = catchAsync(async (req: Request, res: Response) => {
   const { enrollmentId } = req.params;
   const result = await CourseEnrollmentService.dropEnrolledCourse(
     enrollmentId as string,
+    req.user!,
   );
 
   sendResponse(res, {
@@ -96,11 +98,15 @@ const dropEnrolledCourse = catchAsync(async (req: Request, res: Response) => {
 });
 
 const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
-  let studentId = req.query.studentId as string | undefined;
+  const currentUser = req.user!;
+  const requestedStudentId = req.query.studentId as string | undefined;
 
-  if (!studentId && req.user?.userId) {
+  let studentId: string | undefined;
+  let instructorId: string | undefined;
+
+  if (currentUser.role === Role.STUDENT) {
     const studentProfile = await prisma.studentProfile.findFirst({
-      where: { userId: req.user.userId, isDeleted: false },
+      where: { userId: currentUser.userId, isDeleted: false },
       select: { id: true },
     });
 
@@ -112,14 +118,34 @@ const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
     }
 
     studentId = studentProfile.id;
-  }
+  } else if (currentUser.role === Role.INSTRUCTOR) {
+    const instructorProfile = await prisma.instructorProfile.findFirst({
+      where: { userId: currentUser.userId, status: "ACTIVE" },
+      select: { id: true },
+    });
 
-  if (!studentId) {
-    throw new AppError(httpStatus.BAD_REQUEST, "Student ID is required.");
+    if (!instructorProfile) {
+      throw new AppError(
+        httpStatus.NOT_FOUND,
+        "Active Instructor profile not found for this authenticated user.",
+      );
+    }
+
+    instructorId = instructorProfile.id;
+    studentId = requestedStudentId;
+  } else {
+    studentId = requestedStudentId;
+
+    if (!studentId) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        "Student ID is required for this request.",
+      );
+    }
   }
 
   const result = await CourseEnrollmentService.getMyEnrollments(
-    studentId,
+    { studentId, instructorId },
     req.query,
   );
 

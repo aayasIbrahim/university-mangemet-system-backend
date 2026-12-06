@@ -1,9 +1,11 @@
 import httpStatus from "http-status";
 import {
   EnrollmentStatus,
+  Role,
   TranscriptStatus,
 } from "../../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
+import { RequestUser } from "../../middleware/checkAuth";
 import { AppError } from "../../utils/AppError";
 
 import { IQuery } from "../../interfaces";
@@ -132,10 +134,13 @@ const generateTranscript = async (studentId: string, semesterId: string) => {
 };
 
 const getAllTranscript = async (query: IQuery) => {
-  const limit = query.limit ? Number(query.limit) : 10;
-  const page = query.page ? Number(query.page) : 1;
+  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
+  const page = Math.max(Number(query.page) || 1, 1);
   const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
+  const sortableFields = ["createdAt", "updatedAt", "sgpa", "cgpa", "status"];
+  const sortBy = sortableFields.includes(String(query.sortBy))
+    ? String(query.sortBy)
+    : "createdAt";
   const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
 
   const andConditions: TranscriptWhereInput[] = [];
@@ -150,71 +155,86 @@ const getAllTranscript = async (query: IQuery) => {
 
   if (query.status) {
     andConditions.push({ status: query.status as TranscriptStatus });
+  }
 
-    if (query.searchTerm) {
-      andConditions.push({
-        student: {
-          OR: [
-            {
-              studentIdNo: {
-                contains: query.searchTerm.trim(),
+  if (query.searchTerm) {
+    const searchTerm = String(query.searchTerm).trim();
+    andConditions.push({
+      student: {
+        OR: [
+          {
+            studentIdNo: {
+              contains: searchTerm,
+              mode: "insensitive",
+            },
+          },
+          {
+            user: {
+              firstName: {
+                contains: searchTerm,
                 mode: "insensitive",
               },
             },
-            {
-              user: {
-                firstName: {
-                  contains: query.searchTerm.trim(),
-                  mode: "insensitive",
-                },
+          },
+          {
+            user: {
+              lastName: {
+                contains: searchTerm,
+                mode: "insensitive",
               },
             },
-            {
-              user: {
-                lastName: {
-                  contains: query.searchTerm.trim(),
-                  mode: "insensitive",
-                },
-              },
-            },
-          ],
-        },
-      });
-    }
-
-    const whereConditions: TranscriptWhereInput =
-      andConditions.length > 0 ? { AND: andConditions } : {};
-
-    const [transcripts, totalCount] = await Promise.all([
-      prisma.transcript.findMany({
-        where: whereConditions,
-        skip,
-        take: limit,
-        orderBy: { [sortBy]: sortOrder },
-        include: transcriptInclude,
-      }),
-      prisma.transcript.count({ where: whereConditions }),
-    ]);
-
-    return {
-      meta: {
-        page,
-        limit,
-        total: totalCount,
-        totalPage: Math.ceil(totalCount / limit),
+          },
+        ],
       },
-      data: transcripts,
-    };
+    });
   }
+
+  const whereConditions: TranscriptWhereInput =
+    andConditions.length > 0 ? { AND: andConditions } : {};
+
+  const [transcripts, totalCount] = await Promise.all([
+    prisma.transcript.findMany({
+      where: whereConditions,
+      skip,
+      take: limit,
+      orderBy: { [sortBy]: sortOrder },
+      include: transcriptInclude,
+    }),
+    prisma.transcript.count({ where: whereConditions }),
+  ]);
+
+  return {
+    meta: {
+      page,
+      limit,
+      total: totalCount,
+      totalPages: Math.ceil(totalCount / limit),
+    },
+    data: transcripts,
+  };
 };
 
-const getSingleTranscript = async (transcriptId: string) => {
+const getSingleTranscript = async (
+  transcriptId: string,
+  requestUser?: RequestUser,
+) => {
   const transcript = await prisma.transcript.findUnique({
     where: { id: transcriptId },
     include: transcriptInclude,
   });
   if (!transcript)
     throw new AppError(httpStatus.NOT_FOUND, "Transcript not found.");
+
+  if (
+    requestUser?.role === Role.STUDENT &&
+    transcript.student.userId !== requestUser.userId
+  ) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "You are not allowed to view this transcript.",
+    );
+  }
+
   return transcript;
 };
 

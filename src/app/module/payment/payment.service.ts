@@ -6,6 +6,7 @@ import {
   PaymentMethod,
   PaymentStatus,
   RefundStatus,
+  Role,
 } from "../../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
@@ -18,7 +19,38 @@ import {
 import { RequestUser } from "../../middleware/checkAuth";
 import { IQuery } from "../../interfaces";
 import { InvoiceWhereInput } from "../../../generated/prisma/models";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 import { handleInvoicePayment } from "./payment.utlis";
+
+const invoiceSortFields = [
+  "createdAt",
+  "updatedAt",
+  "dueDate",
+  "invoiceNo",
+  "status",
+  "totalAmount",
+  "paidAmount",
+  "dueAmount",
+] as const;
+
+const resolveStudentProfileId = async (userId: string) => {
+  const student = await prisma.studentProfile.findFirst({
+    where: { userId, isDeleted: false },
+    select: { id: true },
+  });
+
+  if (!student) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "Student profile not found for the current user.",
+    );
+  }
+
+  return student.id;
+};
 
 const createInvoice = async (
   payload: ICreateInvoicePayload,
@@ -65,7 +97,7 @@ const createCheckoutSession = async (
   invoiceId: string,
   student: RequestUser,
 ) => {
-  const studentId = student.userId as string;
+  const studentId = await resolveStudentProfileId(student.userId);
   if (!stripe)
     throw new AppError(
       httpStatus.SERVICE_UNAVAILABLE,
@@ -123,15 +155,16 @@ const createCheckoutSession = async (
 };
 
 const getMyInvoices = async (userId: string, query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+  const studentId = await resolveStudentProfileId(userId);
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: invoiceSortFields,
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: InvoiceWhereInput[] = [];
 
-  andConditions.push({ studentId: userId });
+  andConditions.push({ studentId });
 
   if (query.searchTerm) {
     andConditions.push({
@@ -206,20 +239,15 @@ const getMyInvoices = async (userId: string, query: IQuery) => {
 
   return {
     data: formattedData,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 const getAllInvoices = async (query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: invoiceSortFields,
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: InvoiceWhereInput[] = [];
 
@@ -252,7 +280,7 @@ const getAllInvoices = async (query: IQuery) => {
       where,
       skip,
       take: limit,
-      orderBy: { [sortBy]: sortOrder } as any,
+      orderBy: { [sortBy]: sortOrder },
       include: {
         semester: {
           select: {
@@ -302,15 +330,13 @@ const getAllInvoices = async (query: IQuery) => {
 
   return {
     data: formattedData,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
-const getInvoiceStatus = async (invoiceId: string) => {
+const getInvoiceStatus = async (
+  invoiceId: string,
+  requestUser: RequestUser,
+) => {
   const invoice = await prisma.invoice.findUnique({
     where: { id: invoiceId },
     select: {
@@ -321,11 +347,22 @@ const getInvoiceStatus = async (invoiceId: string) => {
       paidAmount: true,
       dueAmount: true,
       dueDate: true,
+      studentId: true,
     },
   });
 
   if (!invoice) {
     throw new AppError(httpStatus.NOT_FOUND, "Invoice not found");
+  }
+
+  if (requestUser.role === Role.STUDENT) {
+    const studentId = await resolveStudentProfileId(requestUser.userId);
+    if (invoice.studentId !== studentId) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You are not allowed to view this invoice.",
+      );
+    }
   }
 
   const isFullyPaid = invoice.status === PaymentStatus.PAID;
@@ -398,6 +435,7 @@ const processManualPayment = async (
         amountPaid: amountPaidInPoisha,
         paymentMethod: payload.paymentMethod,
         transactionId: payload.transactionId,
+        status: PaymentStatus.PAID,
         remarks: payload.remarks || "Manually posted by Finance Admin",
         isVerified: true,
         paidAt: new Date(),
@@ -433,58 +471,114 @@ const cancelInvoice = async (invoiceId: string) => {
 
 const refundPayment = async (
   paymentId: string,
-  payload: { amountToRefund: number; reason: string },
+  payload: { amount: number; reason?: string },
   createdById: string,
 ) => {
-  const refundAmountInPoisha = Math.round(payload.amountToRefund * 100);
+  const refundAmountInPoisha = Math.round(payload.amount * 100);
 
-  return await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.findUnique({
-      where: { id: paymentId },
-      include: { invoice: true, refunds: true },
-    });
+  const payment = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    include: { invoice: true, refunds: true },
+  });
 
-    if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment not found");
+  if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment not found");
 
-   
-    const totalAlreadyRefunded = payment.refunds
-      .filter((r) => r.status ===  RefundStatus.SUCCEEDED || r.status === RefundStatus.FAILED)
-      .reduce((sum, r) => sum + r.amount, 0);
+  // Only successful refunds reduce the refundable balance. Failed attempts
+  // must not block a later retry.
+  const totalAlreadyRefunded = payment.refunds
+    .filter((refund) => refund.status === RefundStatus.SUCCEEDED)
+    .reduce((sum, refund) => sum + refund.amount, 0);
 
-    if (totalAlreadyRefunded + refundAmountInPoisha > payment.amountPaid) {
+  if (totalAlreadyRefunded + refundAmountInPoisha > payment.amountPaid) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      `Refund exceeds the refundable amount. Max refundable: ${(payment.amountPaid - totalAlreadyRefunded) / 100}`,
+    );
+  }
+
+  let stripeRefundId: string | null = null;
+  let refundStatus: RefundStatus = RefundStatus.SUCCEEDED;
+
+  // Card payments processed through Stripe must be refunded through Stripe
+  // so that the gateway and our ledger stay in sync.
+  const isStripePayment =
+    payment.paymentMethod === PaymentMethod.CARD &&
+    payment.transactionId.startsWith("pi_");
+
+  if (isStripePayment) {
+    if (!stripe) {
       throw new AppError(
-        httpStatus.BAD_REQUEST,
-        "Total refund amount exceeds original payment",
+        httpStatus.SERVICE_UNAVAILABLE,
+        "Stripe payment is not configured.",
       );
     }
 
+    try {
+      const stripeRefund = await stripe.refunds.create({
+        payment_intent: payment.transactionId,
+        amount: refundAmountInPoisha,
+      });
 
+      if (
+        stripeRefund.status === "failed" ||
+        stripeRefund.status === "canceled"
+      ) {
+        throw new AppError(
+          httpStatus.BAD_GATEWAY,
+          "Stripe rejected the refund request.",
+        );
+      }
+
+      stripeRefundId = stripeRefund.id;
+      refundStatus =
+        stripeRefund.status === "pending"
+          ? RefundStatus.PENDING
+          : RefundStatus.SUCCEEDED;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        httpStatus.BAD_GATEWAY,
+        "Stripe refund could not be processed. Please try again.",
+      );
+    }
+  }
+
+  return await prisma.$transaction(async (tx) => {
     const refund = await tx.refund.create({
       data: {
         paymentId,
         amount: refundAmountInPoisha,
-        status: RefundStatus.SUCCEEDED, 
+        status: refundStatus,
         reason: payload.reason || null,
-        createdById: createdById,
+        stripeRefundId,
+        createdById,
       },
     });
 
-   
-    const invoice = payment.invoice;
-    const newPaidAmount = invoice.paidAmount - refundAmountInPoisha;
-    const newDueAmount = invoice.dueAmount + refundAmountInPoisha;
+    if (refundStatus === RefundStatus.SUCCEEDED) {
+      const invoice = payment.invoice;
+      const newPaidAmount = invoice.paidAmount - refundAmountInPoisha;
+      const newDueAmount = invoice.dueAmount + refundAmountInPoisha;
 
-    await tx.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        paidAmount: newPaidAmount,
-        dueAmount: newDueAmount,
-        status:
-          newPaidAmount === 0
-            ? PaymentStatus.REFUNDED
-            : PaymentStatus.PARTIALLY_PAID,
-      },
-    });
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          paidAmount: newPaidAmount,
+          dueAmount: newDueAmount,
+          status:
+            newPaidAmount === 0
+              ? PaymentStatus.REFUNDED
+              : PaymentStatus.PARTIALLY_PAID,
+        },
+      });
+
+      if (totalAlreadyRefunded + refundAmountInPoisha >= payment.amountPaid) {
+        await tx.payment.update({
+          where: { id: paymentId },
+          data: { status: PaymentStatus.REFUNDED },
+        });
+      }
+    }
 
     return refund;
   });
@@ -505,7 +599,7 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
   let event: Stripe.Event;
   try {
     event = stripe.webhooks.constructEvent(payload, signature!, endpointSecret);
-  } catch (err) {
+  } catch {
     throw new AppError(
       httpStatus.BAD_REQUEST,
       "Invalid Stripe webhook signature.",

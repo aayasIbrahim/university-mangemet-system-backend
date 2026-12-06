@@ -11,7 +11,7 @@ const adminOnly = auth(Role.SUPER_ADMIN);
 router.get(
   "/users",
   adminOnly,
-  validateRequest(AdminValidation.listUsers),
+  validateRequest(AdminValidation.listUsers, "query"),
   AdminController.getUsers,
 );
 router.patch(
@@ -24,7 +24,7 @@ router.get("/dashboard-stats", adminOnly, AdminController.getDashboardStats);
 router.get(
   "/audit-logs",
   adminOnly,
-  validateRequest(AdminValidation.listAuditLogs),
+  validateRequest(AdminValidation.listAuditLogs, "query"),
   AdminController.getAuditLogs,
 );
 

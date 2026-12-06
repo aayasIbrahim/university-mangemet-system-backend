@@ -4,6 +4,7 @@ export const transcriptInclude = {
   student: {
     select: {
       id: true,
+      userId: true,
       studentIdNo: true,
       user: { select: { firstName: true, lastName: true, email: true } },
     },

@@ -14,35 +14,35 @@ router.post(
   AttendanceController.markSessionAttendance,
 );
 
-// router.get(
-//   "/session/:classSessionId",
-//   auth(
-//     Role.SUPER_ADMIN,
-//     Role.REGISTRAR,
-//     Role.DEPARTMENT_ADMIN,
-//     Role.INSTRUCTOR,
-//     Role.STUDENT,
-//   ),
-//   AttendanceController.getSessionAttendance,
-// );
+router.get(
+  "/session/:classSessionId",
+  auth(
+    Role.SUPER_ADMIN,
+    Role.REGISTRAR,
+    Role.DEPARTMENT_ADMIN,
+    Role.INSTRUCTOR,
+    Role.STUDENT,
+  ),
+  AttendanceController.getSessionAttendance,
+);
 
-// router.get(
-//   "/student/:studentId",
-//   auth(
-//     Role.SUPER_ADMIN,
-//     Role.REGISTRAR,
-//     Role.DEPARTMENT_ADMIN,
-//     Role.INSTRUCTOR,
-//     Role.STUDENT,
-//   ),
-//   AttendanceController.getStudentAttendance,
-// );
+router.get(
+  "/student/:studentId",
+  auth(
+    Role.SUPER_ADMIN,
+    Role.REGISTRAR,
+    Role.DEPARTMENT_ADMIN,
+    Role.INSTRUCTOR,
+    Role.STUDENT,
+  ),
+  AttendanceController.getStudentAttendance,
+);
 
-// router.patch(
-//   "/:attendanceId",
-//   auth(Role.INSTRUCTOR, Role.DEPARTMENT_ADMIN, Role.SUPER_ADMIN),
-//   validateRequest(AttendanceValidation.UpdateAttendanceZodSchema),
-//   AttendanceController.updateAttendance,
-// );
+router.patch(
+  "/:attendanceId",
+  auth(Role.INSTRUCTOR, Role.DEPARTMENT_ADMIN, Role.SUPER_ADMIN),
+  validateRequest(AttendanceValidation.UpdateAttendanceZodSchema),
+  AttendanceController.updateAttendance,
+);
 
 export const AttendanceRoutes = router;

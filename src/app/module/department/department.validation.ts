@@ -18,6 +18,11 @@ const CreateDepartmentZodSchema = z.object({
     .trim()
     .max(1000, "Description cannot exceed 1000 characters")
     .nullish(),
+
+  adminId: z
+    .string("Department admin ID must be a valid UUID")
+    .uuid("Department admin ID must be a valid UUID")
+    .nullish(),
 });
 const UpdateDepartmentZodSchema = z.object({
   name: z
@@ -42,7 +47,16 @@ const UpdateDepartmentZodSchema = z.object({
 
   isActive: z.boolean().optional(),
 });
+
+const AssignDepartmentAdminZodSchema = z.object({
+  adminId: z
+    .string("Department admin ID must be a valid UUID")
+    .uuid("Department admin ID must be a valid UUID")
+    .nullable(),
+});
+
 export const DepartmentValidation = {
   CreateDepartmentZodSchema,
   UpdateDepartmentZodSchema,
+  AssignDepartmentAdminZodSchema,
 };

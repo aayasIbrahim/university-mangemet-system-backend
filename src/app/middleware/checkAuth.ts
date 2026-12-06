@@ -6,6 +6,7 @@ import { prisma } from "../lib/prisma";
 import { catchAsync } from "../utils/catchAsync";
 import { jwtUtils } from "../utils/jwt";
 import httpStatus from "http-status";
+import { isAccessTokenActive } from "../utils/refreshToken";
 import { AppError } from "../utils/AppError";
 
 export interface RequestUser {
@@ -25,11 +26,13 @@ declare global {
 // auth() => ...requiredRoles => [Role.ADMIN, Role.USER, Role.AUTHOR]
 export const auth = (...requiredRoles: Role[]) => {
   return catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-    const token = req.cookies.accessToken
-      ? req.cookies.accessToken
-      : req.headers.authorization?.startsWith("Bearer ")
-        ? req.headers.authorization?.split(" ")[1]
-        : req.headers.authorization;
+    const bearerToken = req.headers.authorization?.startsWith("Bearer ")
+      ? req.headers.authorization.slice(7).trim()
+      : undefined;
+
+    // An explicit Authorization header wins over the cookie so that the CSRF
+    // exemption for header-based clients stays consistent with the token used.
+    const token = bearerToken || req.cookies.accessToken;
 
     if (!token) {
       throw new AppError(
@@ -44,7 +47,14 @@ export const auth = (...requiredRoles: Role[]) => {
       throw new AppError(httpStatus.UNAUTHORIZED, verifiedToken.error);
     }
 
-    const { email, userId, role } = verifiedToken.data as JwtPayload;
+    const { email, userId, role, sid } = verifiedToken.data as JwtPayload;
+
+    if (!sid || !(await isAccessTokenActive(String(userId), String(sid)))) {
+      throw new AppError(
+        httpStatus.UNAUTHORIZED,
+        "Your session has expired or been revoked. Please log in again.",
+      );
+    }
 
     if (requiredRoles.length && !requiredRoles.includes(role)) {
       throw new AppError(
@@ -65,6 +75,13 @@ export const auth = (...requiredRoles: Role[]) => {
       throw new AppError(
         httpStatus.UNAUTHORIZED,
         "User not found. Please log in again.",
+      );
+    }
+
+    if (user.isDeleted || user.status === "DELETED") {
+      throw new AppError(
+        httpStatus.UNAUTHORIZED,
+        "This account no longer exists. Please log in again.",
       );
     }
 

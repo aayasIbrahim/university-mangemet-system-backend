@@ -6,9 +6,8 @@ import { DepartmentService } from "./department.service";
 
 const createDepartment = catchAsync(async (req: Request, res: Response) => {
   const payload = req.body;
-  const user = req.user;
 
-  const result = await DepartmentService.createDepartment(payload, user!);
+  const result = await DepartmentService.createDepartment(payload);
 
   sendResponse(res, {
     statusCode: httpStatus.CREATED,
@@ -73,14 +72,37 @@ const deleteDepartment = catchAsync(async (req: Request, res: Response) => {
 
 const getDepartmentPrograms = catchAsync(
   async (req: Request, res: Response) => {
-    const { id } = req.params;
+    const { departmentId } = req.params;
 
-    const result = await DepartmentService.getDepartmentPrograms(id as string);
+    const result = await DepartmentService.getDepartmentPrograms(
+      departmentId as string,
+    );
 
     sendResponse(res, {
       statusCode: httpStatus.OK,
       success: true,
       message: "Department programs fetched successfully!",
+      data: result,
+    });
+  },
+);
+
+const assignDepartmentAdmin = catchAsync(
+  async (req: Request, res: Response) => {
+    const { departmentId } = req.params;
+    const { adminId } = req.body;
+
+    const result = await DepartmentService.assignDepartmentAdmin(
+      departmentId as string,
+      adminId,
+    );
+
+    sendResponse(res, {
+      statusCode: httpStatus.OK,
+      success: true,
+      message: adminId
+        ? "Department admin assigned successfully!"
+        : "Department admin removed successfully!",
       data: result,
     });
   },
@@ -93,4 +115,5 @@ export const DepartmentController = {
   updateDepartment,
   deleteDepartment,
   getDepartmentPrograms,
+  assignDepartmentAdmin,
 };
