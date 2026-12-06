@@ -1,22 +1,83 @@
 import httpStatus from "http-status";
-import { AttendanceStatus } from "../../../generated/prisma/enums";
+import {
+  AttendanceStatus,
+  EnrollmentStatus,
+  Role,
+} from "../../../generated/prisma/enums";
 import { AttendanceWhereInput } from "../../../generated/prisma/models";
 import { prisma } from "../../lib/prisma";
+import { RequestUser } from "../../middleware/checkAuth";
 import { IQuery } from "../../interfaces";
 import { AppError } from "../../utils/AppError";
 import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
+import {
   IMarkAttendancePayload,
-    IUpdateAttendancePayload,
+  IUpdateAttendancePayload,
 } from "./attendance.interface";
+
+const resolveInstructorProfile = async (userId: string) => {
+  const instructor = await prisma.instructorProfile.findFirst({
+    where: { userId, status: "ACTIVE" },
+    select: { id: true },
+  });
+
+  if (!instructor) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "Instructor profile not found for the current user.",
+    );
+  }
+
+  return instructor;
+};
+
+const resolveStudentProfile = async (userId: string) => {
+  const student = await prisma.studentProfile.findFirst({
+    where: { userId, isDeleted: false },
+    select: { id: true },
+  });
+
+  if (!student) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "Student profile not found for the current user.",
+    );
+  }
+
+  return student;
+};
+
+const sessionInclude = {
+  section: { select: { id: true, instructorId: true } },
+} as const;
+
+const assertCanManageSession = async (
+  requestUser: RequestUser,
+  section: { id: string; instructorId: string | null },
+) => {
+  if (requestUser.role !== Role.INSTRUCTOR) return;
+
+  const instructor = await resolveInstructorProfile(requestUser.userId);
+
+  if (section.instructorId !== instructor.id) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "You can only manage attendance for sections assigned to you.",
+    );
+  }
+};
 
 const markSessionAttendance = async (
   classSessionId: string,
-  submittedById: string,
+  requestUser: RequestUser,
   payload: IMarkAttendancePayload,
 ) => {
   const session = await prisma.classSession.findUnique({
     where: { id: classSessionId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, sectionId: true, ...sessionInclude },
   });
 
   if (!session) {
@@ -30,28 +91,34 @@ const markSessionAttendance = async (
     );
   }
 
+  await assertCanManageSession(requestUser, session.section);
+
   const studentIds = payload.attendances.map((record) => record.studentId);
-  const studentProfiles = await prisma.studentProfile.findMany({
+
+  const enrolledStudents = await prisma.courseEnrollment.findMany({
     where: {
-      id: { in: studentIds },
-      isDeleted: false,
+      sectionId: session.sectionId,
+      studentId: { in: studentIds },
+      status: EnrollmentStatus.ENROLLED,
     },
-    select: { id: true },
+    select: { studentId: true },
   });
 
-  const validStudentIds = new Set(studentProfiles.map((student) => student.id));
+  const enrolledStudentIds = new Set(
+    enrolledStudents.map((enrollment) => enrollment.studentId),
+  );
   const invalidIds = studentIds.filter(
-    (studentId) => !validStudentIds.has(studentId),
+    (studentId) => !enrolledStudentIds.has(studentId),
   );
 
   if (invalidIds.length > 0) {
     throw new AppError(
       httpStatus.BAD_REQUEST,
-      `Invalid student IDs found in attendance payload: ${invalidIds.join(", ")}`,
+      `These students are not enrolled in this section: ${invalidIds.join(", ")}`,
     );
   }
 
-  await Promise.all(
+  await prisma.$transaction(
     payload.attendances.map(({ studentId, status, remarks }) =>
       prisma.attendance.upsert({
         where: {
@@ -63,14 +130,14 @@ const markSessionAttendance = async (
         update: {
           status,
           remarks: remarks?.trim() || null,
-          submittedById,
+          submittedById: requestUser.userId,
         },
         create: {
           classSessionId,
           studentId,
           status,
           remarks: remarks?.trim() || null,
-          submittedById,
+          submittedById: requestUser.userId,
         },
       }),
     ),
@@ -104,12 +171,46 @@ const markSessionAttendance = async (
   });
 };
 
-const getSessionAttendance = async (classSessionId: string, query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+const getSessionAttendance = async (
+  classSessionId: string,
+  requestUser: RequestUser,
+  query: IQuery,
+) => {
+  const session = await prisma.classSession.findUnique({
+    where: { id: classSessionId },
+    select: { id: true, sectionId: true, ...sessionInclude },
+  });
+
+  if (!session) {
+    throw new AppError(httpStatus.NOT_FOUND, "Class session not found.");
+  }
+
+  if (requestUser.role === Role.STUDENT) {
+    const student = await resolveStudentProfile(requestUser.userId);
+    const enrollment = await prisma.courseEnrollment.findFirst({
+      where: {
+        sectionId: session.sectionId,
+        studentId: student.id,
+        status: EnrollmentStatus.ENROLLED,
+      },
+      select: { id: true },
+    });
+
+    if (!enrollment) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You are not enrolled in the section for this class session.",
+      );
+    }
+  } else {
+    await assertCanManageSession(requestUser, session.section);
+  }
+
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: ["createdAt", "updatedAt", "status"],
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: AttendanceWhereInput[] = [{ classSessionId }];
 
@@ -119,12 +220,12 @@ const getSessionAttendance = async (classSessionId: string, query: IQuery) => {
 
   const where: AttendanceWhereInput = { AND: andConditions };
 
-  const [sessionAttendance, total] = await Promise.all([
+  const [data, total] = await Promise.all([
     prisma.attendance.findMany({
       where,
       skip,
       take: limit,
-      orderBy: { [sortBy]: sortOrder } as any,
+      orderBy: { [sortBy]: sortOrder },
       include: {
         student: {
           select: {
@@ -152,24 +253,41 @@ const getSessionAttendance = async (classSessionId: string, query: IQuery) => {
   ]);
 
   return {
-    sessionAttendance,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    data,
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 
-const getStudentAttendance = async (studentId: string, query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+const getStudentAttendance = async (
+  studentId: string,
+  requestUser: RequestUser,
+  query: IQuery,
+) => {
+  if (requestUser.role === Role.STUDENT) {
+    const student = await resolveStudentProfile(requestUser.userId);
+
+    if (student.id !== studentId) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You can only view your own attendance history.",
+      );
+    }
+  }
+
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: ["createdAt", "updatedAt", "status"],
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: AttendanceWhereInput[] = [{ studentId }];
+
+  if (requestUser.role === Role.INSTRUCTOR) {
+    const instructor = await resolveInstructorProfile(requestUser.userId);
+    andConditions.push({
+      classSession: { section: { instructorId: instructor.id } },
+    });
+  }
 
   if (query.status) {
     andConditions.push({ status: query.status as AttendanceStatus });
@@ -182,7 +300,7 @@ const getStudentAttendance = async (studentId: string, query: IQuery) => {
       where,
       skip,
       take: limit,
-      orderBy: { [sortBy]: sortOrder } as any,
+      orderBy: { [sortBy]: sortOrder },
       include: {
         classSession: {
           select: {
@@ -209,27 +327,33 @@ const getStudentAttendance = async (studentId: string, query: IQuery) => {
 
   return {
     data,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 
 const updateAttendance = async (
   attendanceId: string,
-  submittedById: string,
+  requestUser: RequestUser,
   payload: IUpdateAttendancePayload,
 ) => {
   const existingAttendance = await prisma.attendance.findUnique({
     where: { id: attendanceId },
+    select: {
+      id: true,
+      classSession: {
+        select: { section: { select: { id: true, instructorId: true } } },
+      },
+    },
   });
 
   if (!existingAttendance) {
     throw new AppError(httpStatus.NOT_FOUND, "Attendance record not found.");
   }
+
+  await assertCanManageSession(
+    requestUser,
+    existingAttendance.classSession.section,
+  );
 
   return prisma.attendance.update({
     where: { id: attendanceId },
@@ -239,7 +363,7 @@ const updateAttendance = async (
         payload.remarks !== undefined
           ? payload.remarks?.trim() || null
           : undefined,
-      submittedById,
+      submittedById: requestUser.userId,
     },
     include: {
       student: {
@@ -269,6 +393,6 @@ const updateAttendance = async (
 export const AttendanceService = {
   markSessionAttendance,
   getSessionAttendance,
-    getStudentAttendance,
-    updateAttendance,
+  getStudentAttendance,
+  updateAttendance,
 };

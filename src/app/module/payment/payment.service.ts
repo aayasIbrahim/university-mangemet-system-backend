@@ -19,7 +19,22 @@ import {
 import { RequestUser } from "../../middleware/checkAuth";
 import { IQuery } from "../../interfaces";
 import { InvoiceWhereInput } from "../../../generated/prisma/models";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 import { handleInvoicePayment } from "./payment.utlis";
+
+const invoiceSortFields = [
+  "createdAt",
+  "updatedAt",
+  "dueDate",
+  "invoiceNo",
+  "status",
+  "totalAmount",
+  "paidAmount",
+  "dueAmount",
+] as const;
 
 const resolveStudentProfileId = async (userId: string) => {
   const student = await prisma.studentProfile.findFirst({
@@ -141,11 +156,11 @@ const createCheckoutSession = async (
 
 const getMyInvoices = async (userId: string, query: IQuery) => {
   const studentId = await resolveStudentProfileId(userId);
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: invoiceSortFields,
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: InvoiceWhereInput[] = [];
 
@@ -224,20 +239,15 @@ const getMyInvoices = async (userId: string, query: IQuery) => {
 
   return {
     data: formattedData,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 const getAllInvoices = async (query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "createdAt";
-  const sortOrder = query.sortOrder === "asc" ? "asc" : "desc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: invoiceSortFields,
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: InvoiceWhereInput[] = [];
 
@@ -270,7 +280,7 @@ const getAllInvoices = async (query: IQuery) => {
       where,
       skip,
       take: limit,
-      orderBy: { [sortBy]: sortOrder } as any,
+      orderBy: { [sortBy]: sortOrder },
       include: {
         semester: {
           select: {
@@ -320,12 +330,7 @@ const getAllInvoices = async (query: IQuery) => {
 
   return {
     data: formattedData,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 const getInvoiceStatus = async (

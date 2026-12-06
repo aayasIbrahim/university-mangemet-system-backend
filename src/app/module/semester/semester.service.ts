@@ -7,6 +7,10 @@ import {
 } from "./semester.interface";
 import { SemesterWhereInput } from "../../../generated/prisma/models";
 import { IQuery } from "../../interfaces";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 
 const createSemester = async (payload: ICreateSemesterPayload) => {
   const { code, startDate, endDate, isCurrent = false, isActive = true, ...remainingData } = payload;
@@ -73,11 +77,21 @@ const createSemester = async (payload: ICreateSemesterPayload) => {
 };
 
 const getAllSemesters = async (query: IQuery) => {
-  const limit = query.limit ? Number(query.limit) : 10;
-  const page = query.page ? Number(query.page) : 1;
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "code";
-  const sortOrder = query.sortOrder || "asc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "code",
+      "name",
+      "startDate",
+      "endDate",
+      "isCurrent",
+      "isActive",
+      "createdAt",
+      "updatedAt",
+    ],
+    defaultSortBy: "code",
+    defaultSortOrder: "asc",
+  });
 
   const andConditions: SemesterWhereInput[] = [{ isDeleted: false }];
 
@@ -94,19 +108,14 @@ const getAllSemesters = async (query: IQuery) => {
     prisma.semester.findMany({
       where: whereConditions,
       skip,
-      take: Number(limit),
+      take: limit,
       orderBy: { [sortBy]: sortOrder },
     }),
     prisma.semester.count({ where: whereConditions }),
   ]);
 
   return {
-    meta: {
-      page: Number(page),
-      limit: Number(limit),
-      total,
-      totalPages: Math.ceil(total / Number(limit)),
-    },
+    meta: buildPaginationMeta(page, limit, total),
     data: semester,
   };
 };

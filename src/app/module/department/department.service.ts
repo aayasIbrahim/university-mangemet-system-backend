@@ -8,6 +8,10 @@ import { AppError } from "../../utils/AppError";
 import { DepartmentWhereInput } from "../../../generated/prisma/models";
 import { IQuery } from "../../interfaces";
 import { Role } from "../../../generated/prisma/enums";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 
 const getValidDepartmentAdmin = async (adminId: string) => {
   const admin = await prisma.user.findFirst({
@@ -88,11 +92,17 @@ const createDepartment = async (payload: ICreateDepartmentPayload) => {
   return newDepartment;
 };
 const getAllDepartments = async (query: IQuery) => {
-  const limit = query.limit ? Number(query.limit) : 10;
-  const page = query.page ? Number(query.page) : 1;
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy ? query.sortBy : "createdAt";
-  const sortOrder = query.sortOrder ? query.sortOrder : "desc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "name",
+      "code",
+      "isActive",
+      "createdAt",
+      "updatedAt",
+    ],
+    defaultSortBy: "createdAt",
+  });
 
   const andConditions: DepartmentWhereInput[] = [];
 
@@ -148,12 +158,7 @@ const whereConditions = andConditions.length > 0 ? { AND: andConditions } : {};
 ]);
   return {
     data: allDepartment,
-    meta: {
-      page: page,
-      limit: limit,
-      total: totalDepartmentCount,
-      totalPages: Math.ceil(totalDepartmentCount / limit),
-    },
+    meta: buildPaginationMeta(page, limit, totalDepartmentCount),
   };
 };
 const getSingleDepartment = async (departmentId: string) => {

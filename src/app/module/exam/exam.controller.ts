@@ -67,7 +67,7 @@ const createExam = catchAsync(async (req: Request, res: Response) => {
 });
 
 const getAllExams = catchAsync(async (req: Request, res: Response) => {
-  const result = await ExamService.getAllExams(req.query);
+  const result = await ExamService.getAllExams(req.query, req.user!);
 
   sendResponse(res, {
     statusCode: httpStatus.OK,
@@ -92,7 +92,11 @@ const getSingleExam = catchAsync(async (req: Request, res: Response) => {
 
 const updateExam = catchAsync(async (req: Request, res: Response) => {
   const { examId } = req.params;
-  const result = await ExamService.updateExam(examId as string, req.body);
+  const result = await ExamService.updateExam(
+    examId as string,
+    req.body,
+    req.user!,
+  );
 
   sendResponse(res, {
     statusCode: httpStatus.OK,
@@ -104,7 +108,7 @@ const updateExam = catchAsync(async (req: Request, res: Response) => {
 
 const deleteExam = catchAsync(async (req: Request, res: Response) => {
   const { examId } = req.params;
-  await ExamService.deleteExam(examId as string);
+  await ExamService.deleteExam(examId as string, req.user!);
 
   sendResponse(res, {
     statusCode: httpStatus.OK,

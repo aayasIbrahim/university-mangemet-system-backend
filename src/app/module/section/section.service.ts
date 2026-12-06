@@ -7,6 +7,10 @@ import {
   ICreateSectionPayload,
   IUpdateSectionPayload,
 } from "./section.interface";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 import { ensureUniqueSection, sectionInclude, validateCourseAndSemester } from "./section.utils";
 
 
@@ -32,9 +36,19 @@ const createSection = async (payload: ICreateSectionPayload) => {
 };
 
 const getAllSections = async (query: IQuery) => {
-  const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
-  const skip = (page - 1) * limit;
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "sectionName",
+      "capacity",
+      "roomNumber",
+      "isActive",
+      "createdAt",
+      "updatedAt",
+    ],
+    defaultSortBy: "sectionName",
+    defaultSortOrder: "asc",
+  });
   const andConditions: SectionWhereInput[] = [{ isDeleted: false }];
 
   if (query.searchTerm) {
@@ -58,7 +72,7 @@ const getAllSections = async (query: IQuery) => {
       where,
       skip,
       take: limit,
-      orderBy: { sectionName: query.sortOrder === "desc" ? "desc" : "asc" },
+      orderBy: { [sortBy]: sortOrder },
       include: sectionInclude,
     }),
     prisma.section.count({ where }),
@@ -66,7 +80,7 @@ const getAllSections = async (query: IQuery) => {
 
   return {
     data,
-    meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    meta: buildPaginationMeta(page, limit, total),
   };
 };
 

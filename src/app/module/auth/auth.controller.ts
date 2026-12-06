@@ -173,6 +173,14 @@ const googleLogin = catchAsync(async (req: Request, res: Response) => {
   });
 });
 const logOut = catchAsync(async (req: Request, res: Response) => {
+  const bearerToken = req.headers.authorization?.startsWith("Bearer ")
+    ? req.headers.authorization.slice(7).trim()
+    : undefined;
+
+  await AuthService.logout({
+    accessToken: bearerToken || req.cookies?.accessToken,
+    refreshToken: req.cookies?.refreshToken,
+  });
   res.clearCookie("accessToken", authCookieOptions);
   res.clearCookie("refreshToken", authCookieOptions);
   sendResponse(res, {

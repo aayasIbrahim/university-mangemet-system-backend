@@ -1,12 +1,33 @@
 import httpStatus from "http-status";
 import { prisma } from "../../lib/prisma";
+import { RequestUser } from "../../middleware/checkAuth";
 import { AppError } from "../../utils/AppError";
 
-import { EnrollmentStatus } from "../../../generated/prisma/enums";
+import { EnrollmentStatus, Role } from "../../../generated/prisma/enums";
 import { IEnrollCoursePayload } from "./courseEnrollment.interface";
 import { IQuery } from "../../interfaces";
 import { CourseEnrollmentWhereInput } from "../../../generated/prisma/models";
 import { calculateGradeAndPoint } from "./courseEnrollment.utils";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
+
+const resolveInstructorProfile = async (userId: string) => {
+  const instructor = await prisma.instructorProfile.findFirst({
+    where: { userId, status: "ACTIVE" },
+    select: { id: true },
+  });
+
+  if (!instructor) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "Instructor profile not found for the current user.",
+    );
+  }
+
+  return instructor;
+};
 
 const enrollInCourse = async (payload: IEnrollCoursePayload) => {
   const { studentId, sectionId } = payload;
@@ -99,13 +120,29 @@ const enrollInCourse = async (payload: IEnrollCoursePayload) => {
 };
 
 
-const updateEnrollmentMarks = async (enrollmentId: string, payload: any) => {
+const updateEnrollmentMarks = async (
+  enrollmentId: string,
+  payload: any,
+  requestUser: RequestUser,
+) => {
   const currentEnrollment = await prisma.courseEnrollment.findUnique({
-    where: { id: enrollmentId }
+    where: { id: enrollmentId },
+    include: { section: { select: { instructorId: true } } },
   });
 
   if (!currentEnrollment) {
     throw new AppError(httpStatus.NOT_FOUND, "Enrollment record not found.");
+  }
+
+  if (requestUser.role === Role.INSTRUCTOR) {
+    const instructor = await resolveInstructorProfile(requestUser.userId);
+
+    if (currentEnrollment.section.instructorId !== instructor.id) {
+      throw new AppError(
+        httpStatus.FORBIDDEN,
+        "You can only update marks for sections assigned to you.",
+      );
+    }
   }
 
   const classTestsMark = payload.classTestsMark ?? currentEnrollment.classTestsMark;
@@ -131,9 +168,13 @@ const updateEnrollmentMarks = async (enrollmentId: string, payload: any) => {
   });
 };
 
-const dropEnrolledCourse = async (enrollmentId: string) => {
+const dropEnrolledCourse = async (
+  enrollmentId: string,
+  requestUser: RequestUser,
+) => {
   const isEnrollmentExist = await prisma.courseEnrollment.findUnique({
     where: { id: enrollmentId },
+    include: { student: { select: { userId: true } } },
   });
 
   if (
@@ -143,6 +184,16 @@ const dropEnrolledCourse = async (enrollmentId: string) => {
     throw new AppError(
       httpStatus.NOT_FOUND,
       "Active course enrollment record not found.",
+    );
+  }
+
+  if (
+    requestUser.role === Role.STUDENT &&
+    isEnrollmentExist.student.userId !== requestUser.userId
+  ) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "You can only drop your own enrollment.",
     );
   }
 
@@ -161,15 +212,27 @@ const dropEnrolledCourse = async (enrollmentId: string) => {
   });
 };
 
-const getMyEnrollments = async (studentId: string, query: IQuery) => {
-  const limit = query.limit ? Number(query.limit) : 10;
-  const page = query.page ? Number(query.page) : 1;
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy ? query.sortBy : "createdAt";
-  const sortOrder = query.sortOrder ? query.sortOrder : "desc";
+const getMyEnrollments = async (
+  filters: { studentId?: string; instructorId?: string },
+  query: IQuery,
+) => {
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "enrolledAt",
+      "updatedAt",
+      "totalMark",
+      "finalGradePoint",
+      "status",
+    ],
+    defaultSortBy: "enrolledAt",
+  });
 
-  const andConditions: CourseEnrollmentWhereInput[] = [{ studentId }];
+  const andConditions: CourseEnrollmentWhereInput[] = [];
 
+  if (filters.studentId) andConditions.push({ studentId: filters.studentId });
+  if (filters.instructorId)
+    andConditions.push({ section: { instructorId: filters.instructorId } });
   if (query.semesterId) andConditions.push({ semesterId: query.semesterId });
   if (query.status)
     andConditions.push({ status: query.status as EnrollmentStatus });
@@ -194,7 +257,7 @@ const getMyEnrollments = async (studentId: string, query: IQuery) => {
   ]);
 
   return {
-    meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    meta: buildPaginationMeta(page, limit, total),
     data: enrollments,
   };
 };

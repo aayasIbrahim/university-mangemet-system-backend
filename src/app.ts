@@ -5,9 +5,11 @@ import express, {
   type Request,
   type Response,
 } from "express";
+import helmet from "helmet";
 import httpStatus from "http-status";
 
 import config from "./app/config";
+import { csrfProtection } from "./app/middleware/csrfProtection";
 import { globalErrorHandler } from "./app/middleware/globalErrorHandler";
 import { notFound } from "./app/middleware/notFound";
 import { apiRateLimiter } from "./app/middleware/rateLimiter";
@@ -29,8 +31,13 @@ import {
   PaymentWebhookRoutes,
 } from "./app/module/payment/payment.route";
 import { AdminRoutes } from "./app/module/admin/admin.route";
+import { HealthRoutes } from "./app/module/health/health.route";
 
 const app: Application = express();
+
+app.set("trust proxy", 1);
+
+app.use(helmet());
 
 app.use(
   cors({
@@ -51,7 +58,9 @@ app.use(express.urlencoded({ extended: true }));
 // Middleware to parse JSON bodies
 app.use(express.json());
 app.use(cookieParser());
+app.use("/api/v1", csrfProtection);
 app.use("/api/v1", apiRateLimiter);
+app.use("/health", HealthRoutes);
 app.use("/api/v1/auth", AuthRoutes);
 app.use("/api/v1/user", UserRoutes);
 app.use("/api/v1/student-applications", StudentApplicationRoutes);

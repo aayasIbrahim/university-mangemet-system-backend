@@ -4,6 +4,10 @@ import { AppError } from "../../utils/AppError";
 import { ICoursePayload, IUpdateCoursePayload } from "./course.interface";
 import { CourseWhereInput } from "../../../generated/prisma/models";
 import { IQuery } from "../../interfaces";
+import {
+  buildPaginationMeta,
+  getPagination,
+} from "../../utils/pagination";
 import { validatePrerequisites } from "./courese.utils";
 
 
@@ -104,11 +108,22 @@ const createCourse = async (payload: ICoursePayload) => {
 };
 
 const getAllCourses = async (query: IQuery) => {
-  const limit = query.limit ? Number(query.limit) : 10;
-  const page = query.page ? Number(query.page) : 1;
-  const skip = (page - 1) * limit;
-  const sortBy = query.sortBy || "code";
-  const sortOrder = query.sortOrder || "asc";
+  const { page, limit, skip, sortBy, sortOrder } = getPagination({
+    query,
+    allowedSortFields: [
+      "code",
+      "title",
+      "credits",
+      "type",
+      "semesterId",
+      "departmentId",
+      "programId",
+      "createdAt",
+      "updatedAt",
+    ],
+    defaultSortBy: "code",
+    defaultSortOrder: "asc",
+  });
 
   const andConditions: CourseWhereInput[] = [{ isDeleted: false }];
 
@@ -150,12 +165,7 @@ const getAllCourses = async (query: IQuery) => {
   ]);
 
   return {
-    meta: {
-      page,
-      limit,
-      total: totalCount,
-      totalPages: Math.ceil(totalCount / limit),
-    },
+    meta: buildPaginationMeta(page, limit, totalCount),
     data: courses,
   };
 };
