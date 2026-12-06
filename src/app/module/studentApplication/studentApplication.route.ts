@@ -3,6 +3,7 @@ import { Role } from "../../../generated/prisma/enums";
 import { auth } from "../../middleware/checkAuth";
 import { upload } from "../../lib/multer";
 import { validateRequest } from "../../middleware/validateReques";
+import { authRateLimiter } from "../../middleware/rateLimiter";
 import { StudentApplicationController } from "./studentApplication.controller";
 import { StudentApplicationValidation } from "./studentApplication.validation";
 
@@ -11,15 +12,16 @@ const reviewers = [Role.REGISTRAR, Role.DEPARTMENT_ADMIN, Role.SUPER_ADMIN];
 
 router.post(
   "/apply",
+  authRateLimiter,
   upload.fields([
     { name: "resume", maxCount: 1 },
     { name: "additionalFiles", maxCount: 10 },
   ]),
-  validateRequest(StudentApplicationValidation.apply),
   StudentApplicationController.apply,
 );
 router.post(
   "/verify-email",
+  authRateLimiter,
   validateRequest(StudentApplicationValidation.verifyEmail),
   StudentApplicationController.verifyEmail,
 );

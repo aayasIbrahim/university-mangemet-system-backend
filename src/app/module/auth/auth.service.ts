@@ -27,6 +27,11 @@ import { jwtUtils } from "../../utils/jwt";
 import { JwtPayload, SignOptions } from "jsonwebtoken";
 import { googleClient } from "../../lib/gogleAuth";
 import { TokenPayload } from "google-auth-library";
+import {
+  assertOtpAttemptsAllowed,
+  registerOtpFailure,
+  resetOtpAttempts,
+} from "../../utils/otp";
 
 const registerStudent = async (payload: IRegisterStudentPayload) => {
   const {
@@ -143,16 +148,19 @@ const verifyStudentEmail = async (payload: IVerifyEmailPayload) => {
     console.log(`[DEV MODE] OTP Key for ${email}: ${otpKey}`);
   }
 
+  await assertOtpAttemptsAllowed("student-registration", email);
+
   const redisOtp = await redisClient.get(otpKey);
 
-  if (!redisOtp) {
-    throw new AppError(httpStatus.BAD_REQUEST, "Invalid OTP");
+  if (!redisOtp || redisOtp !== otp) {
+    await registerOtpFailure("student-registration", email);
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      redisOtp ? "OTP Does Not Match" : "Invalid OTP",
+    );
   }
 
-  if (redisOtp !== otp) {
-    throw new AppError(httpStatus.BAD_REQUEST, "OTP Does Not Match");
-  }
-
+  await resetOtpAttempts("student-registration", email);
   await redisClient.del(otpKey);
 
   const studentRegistrationKey = `student-registration-data:${email}`;
@@ -269,6 +277,13 @@ const loginUser = async (payload: ILoginUserPayload) => {
 
   if (user.isDeleted || user.status === UserStatus.DELETED) {
     throw new AppError(httpStatus.GONE, "User is deleted");
+  }
+
+  if (!user.emailVerified) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "Email is not verified. Please verify your email before logging in.",
+    );
   }
 
   if (user.password === null && user.googleId !== null) {
@@ -482,16 +497,19 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
 
   const key = `forgor-password-otp:${isUserExist.email}`;
 
+  await assertOtpAttemptsAllowed("forgot-password", isUserExist.email);
+
   const redisOtp = await redisClient.get(key);
 
-  if (!redisOtp) {
-    throw new AppError(httpStatus.BAD_REQUEST, "Invalid OTP");
+  if (!redisOtp || redisOtp !== otp) {
+    await registerOtpFailure("forgot-password", isUserExist.email);
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      redisOtp ? "OTP Does Not Match" : "Invalid OTP",
+    );
   }
 
-  if (redisOtp !== otp) {
-    throw new AppError(httpStatus.BAD_REQUEST, "OTP Does Not Match");
-  }
-
+  await resetOtpAttempts("forgot-password", isUserExist.email);
   const hashedNewPassword = await bcrypt.hash(
     newPassword,
     Number(config.bcrypt_salt_rounds),

@@ -19,6 +19,13 @@ router.get("/all-department", DepartmentController.getAllDepartments);
 router.get("/:departmentId", DepartmentController.getSingleDepartment);
 
 router.patch(
+  "/:departmentId/admin",
+  auth(Role.SUPER_ADMIN, Role.REGISTRAR),
+  validateRequest(DepartmentValidation.AssignDepartmentAdminZodSchema),
+  DepartmentController.assignDepartmentAdmin,
+);
+
+router.patch(
   "/:departmentId",
   auth(Role.SUPER_ADMIN, Role.DEPARTMENT_ADMIN),
   validateRequest(DepartmentValidation.UpdateDepartmentZodSchema),

@@ -1,6 +1,5 @@
 import httpStatus from "http-status";
 import { prisma } from "../../lib/prisma";
-import { RequestUser } from "../../middleware/checkAuth";
 import {
   ICreateDepartmentPayload,
   IUpdateDepartmentPayload,
@@ -8,12 +7,31 @@ import {
 import { AppError } from "../../utils/AppError";
 import { DepartmentWhereInput } from "../../../generated/prisma/models";
 import { IQuery } from "../../interfaces";
+import { Role } from "../../../generated/prisma/enums";
 
-const createDepartment = async (
-  payload: ICreateDepartmentPayload,
-  user: RequestUser,
-) => {
-  const { name, code, description } = payload;
+const getValidDepartmentAdmin = async (adminId: string) => {
+  const admin = await prisma.user.findFirst({
+    where: {
+      id: adminId,
+      role: Role.DEPARTMENT_ADMIN,
+      isDeleted: false,
+      status: "ACTIVE",
+    },
+    select: { id: true },
+  });
+
+  if (!admin) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Department admin must be an active user with the DEPARTMENT_ADMIN role.",
+    );
+  }
+
+  return admin;
+};
+
+const createDepartment = async (payload: ICreateDepartmentPayload) => {
+  const { name, code, description, adminId } = payload;
   const isDepartmentExist = await prisma.department.findFirst({
     where: {
       OR: [
@@ -29,14 +47,29 @@ const createDepartment = async (
       "Department with this name or code already exists.",
     );
   }
+
+  if (adminId) {
+    await getValidDepartmentAdmin(adminId);
+
+    const existingAdminDepartment = await prisma.department.findUnique({
+      where: { adminId },
+      select: { id: true },
+    });
+
+    if (existingAdminDepartment) {
+      throw new AppError(
+        httpStatus.CONFLICT,
+        "This user is already assigned as the admin of another department.",
+      );
+    }
+  }
+
   const newDepartment = await prisma.department.create({
     data: {
       name: name.trim(),
       code: code.trim().toUpperCase(),
       description: description?.trim() || null,
-      admin: {
-        connect: { id: user.userId },
-      },
+      ...(adminId ? { admin: { connect: { id: adminId } } } : {}),
     },
     include: {
       admin: {
@@ -219,6 +252,7 @@ const deleteDepartment = async (id: string) => {
       isDeleted: true,
       deletedAt: new Date(),
       isActive: false,
+      admin: { disconnect: true },
     },
   });
 
@@ -241,6 +275,57 @@ const getDepartmentPrograms = async (departmentId: string) => {
 
   return existingDepartment.programs;
 };
+
+const assignDepartmentAdmin = async (
+  departmentId: string,
+  adminId: string | null,
+) => {
+  const department = await prisma.department.findFirst({
+    where: { id: departmentId, isDeleted: false },
+    select: { id: true },
+  });
+
+  if (!department) {
+    throw new AppError(httpStatus.NOT_FOUND, "Department not found!");
+  }
+
+  if (adminId) {
+    await getValidDepartmentAdmin(adminId);
+
+    const existingAdminDepartment = await prisma.department.findFirst({
+      where: { adminId, NOT: { id: departmentId } },
+      select: { id: true },
+    });
+
+    if (existingAdminDepartment) {
+      throw new AppError(
+        httpStatus.CONFLICT,
+        "This user is already assigned as the admin of another department.",
+      );
+    }
+  }
+
+  return prisma.department.update({
+    where: { id: departmentId },
+    data: {
+      admin: adminId ? { connect: { id: adminId } } : { disconnect: true },
+    },
+    include: {
+      admin: {
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          role: true,
+          imageUrl: true,
+        },
+      },
+      programs: true,
+    },
+  });
+};
+
 export const DepartmentService = {
   createDepartment,
   getAllDepartments,
@@ -248,4 +333,5 @@ export const DepartmentService = {
   updateDepartment,
   deleteDepartment,
   getDepartmentPrograms,
+  assignDepartmentAdmin,
 };

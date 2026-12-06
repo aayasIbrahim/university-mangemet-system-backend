@@ -64,7 +64,10 @@ const getAllInvoices = catchAsync(async (req: Request, res: Response) => {
 });
 const getInvoiceStatus = catchAsync(async (req: Request, res: Response) => {
   const { invoiceId } = req.params;
-  const result = await PaymentService.getInvoiceStatus(invoiceId as string);
+  const result = await PaymentService.getInvoiceStatus(
+    invoiceId as string,
+    req.user!,
+  );
   sendResponse(res, {
     statusCode: httpStatus.OK,
     success: true,

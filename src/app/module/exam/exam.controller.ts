@@ -80,7 +80,7 @@ const getAllExams = catchAsync(async (req: Request, res: Response) => {
 
 const getSingleExam = catchAsync(async (req: Request, res: Response) => {
   const { examId } = req.params;
-  const result = await ExamService.getSingleExam(examId as string);
+  const result = await ExamService.getSingleExam(examId as string, req.user!);
 
   sendResponse(res, {
     statusCode: httpStatus.OK,
@@ -118,7 +118,7 @@ const submitExamMarks = catchAsync(async (req: Request, res: Response) => {
   const { examId } = req.params;
   const result = await ExamService.submitExamMarks(
     examId as string,
-    req.user!.userId,
+    req.user!,
     req.body,
   );
 
@@ -132,7 +132,7 @@ const submitExamMarks = catchAsync(async (req: Request, res: Response) => {
 
 const getExamMarks = catchAsync(async (req: Request, res: Response) => {
   const { examId } = req.params;
-  const result = await ExamService.getExamMarks(examId as string);
+  const result = await ExamService.getExamMarks(examId as string, req.user!);
 
   sendResponse(res, {
     statusCode: httpStatus.OK,
