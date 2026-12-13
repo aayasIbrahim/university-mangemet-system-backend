@@ -159,3 +159,16 @@ enum AcademicReportStatus {
   READY
   FAILED
 }
+
+enum BatchStatus {
+  UPCOMING
+  RUNNING
+  GRADUATED
+  ARCHIVED
+}
+
+enum BatchShift {
+  MORNING
+  DAY
+  EVENING
+}

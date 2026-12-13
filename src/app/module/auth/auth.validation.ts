@@ -8,7 +8,7 @@ const StudentProfileSchema = z
       .trim()
       .regex(/^STU-\d{4}-\d{3,}$/, "Invalid ID format. Must match STU-YYYY-XXX")
       .optional(),
-    batch: z.string().trim().min(2).max(50).optional(),
+    batchId: z.string().uuid("Invalid Batch ID format").optional(),
     program: z.string().trim().min(2).max(120).optional(),
     department: z.string().trim().min(2).max(120).optional(),
     semester: z.number().int().min(1).max(20).optional(),

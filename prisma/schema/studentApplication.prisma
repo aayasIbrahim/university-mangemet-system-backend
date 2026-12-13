@@ -13,7 +13,8 @@ model StudentApplication {
   
   userId       String                   @unique @db.Uuid
   user         User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
-  batch           String                   @db.VarChar(50)
+  batchId         String?                  @db.Uuid
+  batch           Batch?                   @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   address         String                   @db.Text
   emergencyPhone  String?                  @db.VarChar(32)
   resume          String?
@@ -30,5 +31,6 @@ model StudentApplication {
 
   @@index([status, createdAt])
   @@index([programId, status])
+  @@index([batchId])
   @@map("student_applications")
 }

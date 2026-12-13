@@ -24,17 +24,15 @@ const apply = z.object({
 
   studentApplication: z.object({
     programId: z
-      .string("Program ID is required" ) // 🟢 ফিক্সড
+      .string("Program ID is required" ) 
       .uuid("Invalid Program ID format"),
       
-    batch: z
-      .string( "Batch is required" ) // 🟢 ফিক্সড
-      .trim()
-      .min(2, "Batch name must be at least 2 characters long")
-      .max(50),
+    batchId: z
+      .string({ message: "Batch ID is required" })
+      .uuid("Invalid Batch ID format"),
       
     address: z
-      .string( "Address is required" ) // 🟢 ফিক্সড
+      .string( "Address is required" ) 
       .trim()
       .min(5, "Address must be at least 5 characters long")
       .max(2000),
