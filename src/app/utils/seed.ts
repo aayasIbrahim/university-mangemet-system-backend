@@ -4,6 +4,8 @@ import {
   AttendanceStatus,
   AcademicReportStatus,
   AcademicReportType,
+  BatchShift,
+  BatchStatus,
   ClassSessionStatus,
   CourseType,
   EnrollmentStatus,
@@ -196,11 +198,28 @@ export const seedTesterAcademicUsers = async () => {
     role: Role.STUDENT,
   });
 
+  const bscsProgram = await prisma.program.findUnique({
+    where: { code: "BSCS" },
+    select: { id: true },
+  });
+
+  const testerBatch = bscsProgram
+    ? await prisma.batch.findFirst({
+        where: {
+          programId: bscsProgram.id,
+          code: "BSCS-2026",
+          isDeleted: false,
+        },
+        select: { id: true },
+      })
+    : null;
+
   await prisma.studentProfile.upsert({
     where: { userId: student.id },
     update: {
       status: StudentStatus.ACTIVE,
-      batch: "2026",
+      batchId: testerBatch?.id ?? null,
+      programId: bscsProgram?.id ?? null,
       semester: 1,
       isDeleted: false,
     },
@@ -208,7 +227,8 @@ export const seedTesterAcademicUsers = async () => {
       userId: student.id,
       studentIdNo: "STU-2026-002",
       status: StudentStatus.ACTIVE,
-      batch: "2026",
+      batchId: testerBatch?.id ?? null,
+      programId: bscsProgram?.id ?? null,
       semester: 1,
     },
   });
@@ -393,6 +413,70 @@ export const seedIndustryData = async () => {
     };
   }
 
+  const batchSeedData = [
+    {
+      name: "BSCS 2026",
+      code: "BSCS-2026",
+      programCode: "BSCS",
+      admissionYear: 2026,
+      capacity: 60,
+    },
+    {
+      name: "BSEE 2026",
+      code: "BSEE-2026",
+      programCode: "BSEE",
+      admissionYear: 2026,
+      capacity: 50,
+    },
+    {
+      name: "BBA 2026",
+      code: "BBA-2026",
+      programCode: "BBA",
+      admissionYear: 2026,
+      capacity: 80,
+    },
+  ];
+
+  const createdBatches: Record<string, { id: string }> = {};
+
+  for (const batch of batchSeedData) {
+    const programId = createdPrograms[batch.programCode].id;
+
+    const savedBatch = await prisma.batch.upsert({
+      where: { programId_code: { programId, code: batch.code } },
+      update: {
+        name: batch.name,
+        admissionYear: batch.admissionYear,
+        session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
+        shift: BatchShift.MORNING,
+        capacity: batch.capacity,
+        currentSemester: 1,
+        status: BatchStatus.RUNNING,
+        isActive: true,
+        isDeleted: false,
+        deletedAt: null,
+      },
+      create: {
+        name: batch.name,
+        code: batch.code,
+        programId,
+        admissionYear: batch.admissionYear,
+        session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
+        shift: BatchShift.MORNING,
+        startDate: new Date(`${batch.admissionYear}-01-05T00:00:00.000Z`),
+        expectedGraduation: new Date(
+          `${batch.admissionYear + 4}-01-05T00:00:00.000Z`,
+        ),
+        capacity: batch.capacity,
+        currentSemester: 1,
+        status: BatchStatus.RUNNING,
+      },
+      select: { id: true },
+    });
+
+    createdBatches[batch.code] = { id: savedBatch.id };
+  }
+
   const courses = [
     {
       code: "CSE-101",
@@ -572,42 +656,42 @@ export const seedIndustryData = async () => {
       firstName: "Amir",
       lastName: "Hossain",
       studentIdNo: "STU-2026-101",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
     {
       email: "nabila.islam@student.university.edu",
       firstName: "Nabila",
       lastName: "Islam",
       studentIdNo: "STU-2026-102",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
     {
       email: "tanvir.ahmed@student.university.edu",
       firstName: "Tanvir",
       lastName: "Ahmed",
       studentIdNo: "STU-2026-103",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
     {
       email: "tahmina.khan@student.university.edu",
       firstName: "Tahmina",
       lastName: "Khan",
       studentIdNo: "STU-2026-104",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
     {
       email: "rabbi.miah@student.university.edu",
       firstName: "Rabbi",
       lastName: "Miah",
       studentIdNo: "STU-2026-105",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
     {
       email: "sakib.hasan@student.university.edu",
       firstName: "Sakib",
       lastName: "Hasan",
       studentIdNo: "STU-2026-106",
-      batch: "2026",
+      batchCode: "BSCS-2026",
     },
   ];
 
@@ -627,7 +711,7 @@ export const seedIndustryData = async () => {
       where: { userId: user.id },
       update: {
         studentIdNo: student.studentIdNo,
-        batch: student.batch,
+        batchId: createdBatches[student.batchCode].id,
         semester: 1,
         status: StudentStatus.ACTIVE,
         isDeleted: false,
@@ -635,7 +719,7 @@ export const seedIndustryData = async () => {
       create: {
         userId: user.id,
         studentIdNo: student.studentIdNo,
-        batch: student.batch,
+        batchId: createdBatches[student.batchCode].id,
         semester: 1,
         status: StudentStatus.ACTIVE,
       },
@@ -1063,8 +1147,8 @@ if (
 
     await seedSuperAdmin();
     await seedTesterAdmin();
-    await seedTesterAcademicUsers();
     await seedIndustryData();
+    await seedTesterAcademicUsers();
     await seedTranscriptAndAcademicReports();
   } catch (error) {
     console.error("Error running seed script:", error);

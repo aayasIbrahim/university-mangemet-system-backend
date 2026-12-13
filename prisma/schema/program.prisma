@@ -16,6 +16,7 @@ model Program {
   department      Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   students        StudentProfile[]
   studentApplications StudentApplication[]
+  batches         Batch[]
   cousrse         Course[]
   academicReports AcademicReport[]
 

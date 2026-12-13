@@ -8,7 +8,7 @@ export interface IApplyStudentApplication {
   };
   studentApplication: {
     programId: string;
-    batch: string;
+    batchId: string;
     address: string;
     emergencyPhone?: string;
   };

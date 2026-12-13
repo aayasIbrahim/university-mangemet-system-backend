@@ -13,6 +13,7 @@ import {
   UserStatus,
   Role,
   StudentApplicationStatus,
+  BatchStatus,
 } from "../../../generated/prisma/enums";
 import { UploadApiResponse } from "cloudinary";
 import {
@@ -50,7 +51,7 @@ const apply = async (
   additionalFiles: Express.Multer.File[],
 ) => {
   const email = payload.user.email.trim().toLowerCase();
-  const [existingUser, existingApplication, program] = await Promise.all([
+  const [existingUser, existingApplication, program, batch] = await Promise.all([
     prisma.user.findUnique({ where: { email }, select: { id: true } }),
     prisma.studentApplication.findUnique({
       where: { email },
@@ -61,6 +62,16 @@ const apply = async (
         id: payload.studentApplication.programId,
         isActive: true,
         isDeleted: false,
+      },
+      select: { id: true },
+    }),
+    prisma.batch.findFirst({
+      where: {
+        id: payload.studentApplication.batchId,
+        programId: payload.studentApplication.programId,
+        isActive: true,
+        isDeleted: false,
+        status: { in: [BatchStatus.UPCOMING, BatchStatus.RUNNING] },
       },
       select: { id: true },
     }),
@@ -82,6 +93,11 @@ const apply = async (
     );
   if (!program)
     throw new AppError(httpStatus.NOT_FOUND, "Active program not found.");
+  if (!batch)
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "Active batch not found for the selected program. Please choose a valid batch.",
+    );
   const resumeUploadResult = resume
     ? await uploadBufferToCloudinary(resume.buffer)
     : null;
@@ -105,7 +121,7 @@ const apply = async (
     phone: payload.user.phone || null,
     passwordHash,
     programId: payload.studentApplication.programId,
-    batch: payload.studentApplication.batch,
+    batchId: payload.studentApplication.batchId,
     address: payload.studentApplication.address,
     emergencyPhone: payload.studentApplication.emergencyPhone || null,
     resume: resumeUploadResult?.secure_url ?? null,
@@ -287,6 +303,31 @@ const approve = async (applicationId: string, reviewerId: string) =>
         "Application has already been reviewed.",
       );
 
+    if (application.batchId) {
+      const batch = await tx.batch.findUnique({
+        where: { id: application.batchId },
+        select: { id: true, capacity: true, isDeleted: true },
+      });
+
+      if (!batch || batch.isDeleted) {
+        throw new AppError(
+          httpStatus.BAD_REQUEST,
+          "The batch linked to this application no longer exists.",
+        );
+      }
+
+      const assignedStudents = await tx.studentProfile.count({
+        where: { batchId: batch.id, isDeleted: false },
+      });
+
+      if (assignedStudents >= batch.capacity) {
+        throw new AppError(
+          httpStatus.CONFLICT,
+          "The selected batch is already full. Please choose another batch.",
+        );
+      }
+    }
+
     let studentIdNo = "";
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const candidate = `STU-${new Date().getFullYear()}-${crypto.randomInt(100000, 1000000)}`;
@@ -325,14 +366,14 @@ const approve = async (applicationId: string, reviewerId: string) =>
           upsert: {
             create: {
               studentIdNo,
-              batch: application.batch,
+              batchId: application.batchId,
               address: application.address,
               emergencyPhone: application.emergencyPhone,
               programId: application.programId,
             },
             update: {
               studentIdNo,
-              batch: application.batch,
+              batchId: application.batchId,
               address: application.address,
               emergencyPhone: application.emergencyPhone,
               programId: application.programId,

@@ -291,7 +291,14 @@ const getAllInvoices = async (query: IQuery) => {
         student: {
           select: {
             id: true,
-            batch: true,
+            batch: {
+              select: {
+                id: true,
+                name: true,
+                code: true,
+                admissionYear: true,
+              },
+            },
             department: true,
             semester: true,
 

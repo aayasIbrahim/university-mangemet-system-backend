@@ -145,8 +145,8 @@ const registerStudent = async (payload: IRegisterStudentPayload) => {
       },
     },
   );
-  const redisStudentData = await redisClient.get(studentRegistrationKey);
-  console.log(redisStudentData);
+ await redisClient.get(studentRegistrationKey);
+ 
 
   const tempatePath = path.join(
     process.cwd(),
@@ -240,7 +240,9 @@ const verifyStudentEmail = async (payload: IVerifyEmailPayload) => {
             studentData.studentIdNo ||
             `STU-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
           status: studentData.status || "ACTIVE",
-          batch: studentData.batch,
+          batch: studentData.batchId
+            ? { connect: { id: studentData.batchId } }
+            : undefined,
           program: studentData.program
             ? { connect: { id: studentData.program } }
             : undefined,

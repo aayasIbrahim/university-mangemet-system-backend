@@ -8,7 +8,7 @@ export interface ILoginUserPayload {
 export interface IStudentProfileInput {
   status?: StudentStatus;
   studentIdNo?: string;
-  batch?: string;
+  batchId?: string;
   program?: string;
   department?: string;
   semester?: number;
