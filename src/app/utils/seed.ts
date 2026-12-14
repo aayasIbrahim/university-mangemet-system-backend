@@ -239,9 +239,102 @@ export const seedTesterAcademicUsers = async () => {
 };
 
 export const seedIndustryData = async () => {
+  const batchSeedData = [
+    {
+      name: "BSCS 2026",
+      code: "BSCS-2026",
+      programCode: "BSCS",
+      admissionYear: 2026,
+      capacity: 60,
+    },
+    {
+      name: "BSEE 2026",
+      code: "BSEE-2026",
+      programCode: "BSEE",
+      admissionYear: 2026,
+      capacity: 50,
+    },
+    {
+      name: "BBA 2026",
+      code: "BBA-2026",
+      programCode: "BBA",
+      admissionYear: 2026,
+      capacity: 80,
+    },
+  ];
+
+  const seedBatches = async (
+    programsByCode: Record<string, { id: string }>,
+  ): Promise<Record<string, { id: string }>> => {
+    const createdBatches: Record<string, { id: string }> = {};
+
+    for (const batch of batchSeedData) {
+      const program = programsByCode[batch.programCode];
+      if (!program) {
+        throw new Error(
+          `Cannot seed batch ${batch.code}: program ${batch.programCode} was not found.`,
+        );
+      }
+
+      const savedBatch = await prisma.batch.upsert({
+        where: {
+          programId_code: { programId: program.id, code: batch.code },
+        },
+        update: {
+          name: batch.name,
+          admissionYear: batch.admissionYear,
+          session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
+          shift: BatchShift.MORNING,
+          capacity: batch.capacity,
+          currentSemester: 1,
+          status: BatchStatus.RUNNING,
+          isActive: true,
+          isDeleted: false,
+          deletedAt: null,
+        },
+        create: {
+          name: batch.name,
+          code: batch.code,
+          programId: program.id,
+          admissionYear: batch.admissionYear,
+          session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
+          shift: BatchShift.MORNING,
+          startDate: new Date(`${batch.admissionYear}-01-05T00:00:00.000Z`),
+          expectedGraduation: new Date(
+            `${batch.admissionYear + 4}-01-05T00:00:00.000Z`,
+          ),
+          capacity: batch.capacity,
+          currentSemester: 1,
+          status: BatchStatus.RUNNING,
+        },
+        select: { id: true },
+      });
+      createdBatches[batch.code] = savedBatch;
+    }
+
+    return createdBatches;
+  };
+
   const departmentCount = await prisma.department.count();
   if (departmentCount > 0) {
-    console.log("Industry seed data already exists. Skipping seed operation.");
+    const programsByCode: Record<string, { id: string }> = {};
+    for (const programCode of new Set(
+      batchSeedData.map((batch) => batch.programCode),
+    )) {
+      const program = await prisma.program.findUnique({
+        where: { code: programCode },
+        select: { id: true },
+      });
+      if (!program) {
+        throw new Error(
+          `Cannot seed batches: program ${programCode} was not found.`,
+        );
+      }
+      programsByCode[programCode] = program;
+    }
+
+    await seedBatches(programsByCode);
+    console.log("Industry seed data already exists. Batch seed data is up to date.");
     return;
   }
 
@@ -413,69 +506,7 @@ export const seedIndustryData = async () => {
     };
   }
 
-  const batchSeedData = [
-    {
-      name: "BSCS 2026",
-      code: "BSCS-2026",
-      programCode: "BSCS",
-      admissionYear: 2026,
-      capacity: 60,
-    },
-    {
-      name: "BSEE 2026",
-      code: "BSEE-2026",
-      programCode: "BSEE",
-      admissionYear: 2026,
-      capacity: 50,
-    },
-    {
-      name: "BBA 2026",
-      code: "BBA-2026",
-      programCode: "BBA",
-      admissionYear: 2026,
-      capacity: 80,
-    },
-  ];
-
-  const createdBatches: Record<string, { id: string }> = {};
-
-  for (const batch of batchSeedData) {
-    const programId = createdPrograms[batch.programCode].id;
-
-    const savedBatch = await prisma.batch.upsert({
-      where: { programId_code: { programId, code: batch.code } },
-      update: {
-        name: batch.name,
-        admissionYear: batch.admissionYear,
-        session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
-        shift: BatchShift.MORNING,
-        capacity: batch.capacity,
-        currentSemester: 1,
-        status: BatchStatus.RUNNING,
-        isActive: true,
-        isDeleted: false,
-        deletedAt: null,
-      },
-      create: {
-        name: batch.name,
-        code: batch.code,
-        programId,
-        admissionYear: batch.admissionYear,
-        session: `${batch.admissionYear - 1}-${batch.admissionYear}`,
-        shift: BatchShift.MORNING,
-        startDate: new Date(`${batch.admissionYear}-01-05T00:00:00.000Z`),
-        expectedGraduation: new Date(
-          `${batch.admissionYear + 4}-01-05T00:00:00.000Z`,
-        ),
-        capacity: batch.capacity,
-        currentSemester: 1,
-        status: BatchStatus.RUNNING,
-      },
-      select: { id: true },
-    });
-
-    createdBatches[batch.code] = { id: savedBatch.id };
-  }
+  const createdBatches = await seedBatches(createdPrograms);
 
   const courses = [
     {
