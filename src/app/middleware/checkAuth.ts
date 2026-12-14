@@ -6,7 +6,6 @@ import { prisma } from "../lib/prisma";
 import { catchAsync } from "../utils/catchAsync";
 import { jwtUtils } from "../utils/jwt";
 import httpStatus from "http-status";
-import { isAccessTokenActive } from "../utils/refreshToken";
 import { AppError } from "../utils/AppError";
 
 export interface RequestUser {
@@ -47,14 +46,7 @@ export const auth = (...requiredRoles: Role[]) => {
       throw new AppError(httpStatus.UNAUTHORIZED, verifiedToken.error);
     }
 
-    const { email, userId, role, sid } = verifiedToken.data as JwtPayload;
-
-    if (!sid || !(await isAccessTokenActive(String(userId), String(sid)))) {
-      throw new AppError(
-        httpStatus.UNAUTHORIZED,
-        "Your session has expired or been revoked. Please log in again.",
-      );
-    }
+    const { email, userId, role } = verifiedToken.data as JwtPayload;
 
     if (requiredRoles.length && !requiredRoles.includes(role)) {
       throw new AppError(

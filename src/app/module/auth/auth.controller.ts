@@ -5,13 +5,10 @@ import { sendResponse } from "../../utils/sendResponse";
 import type { IRequestUser } from "./auth.interface";
 import { AuthService } from "./auth.service";
 import { AppError } from "../../utils/AppError";
-import config from "../../config";
+import { authCookieOptions } from "./auth.utlis";
+;
 
-const authCookieOptions = {
-  httpOnly: true,
-  secure: config.node_env !== "development",
-  sameSite: config.node_env === "development" ? ("lax" as const) : ("none" as const),
-};
+
 
 const registerStudent = catchAsync(async (req: Request, res: Response) => {
   const payload = req.body;
@@ -46,8 +43,6 @@ const verifyStudentEmail = catchAsync(async (req: Request, res: Response) => {
     success: true,
     message: "Email Verified Successfully",
     data: {
-      accessToken,
-      refreshToken,
       user,
       studentProfile,
     },
@@ -72,10 +67,7 @@ const loginUser = catchAsync(async (req: Request, res: Response) => {
     statusCode: httpStatus.OK,
     success: true,
     message: "User logged in successfully",
-    data: {
-      accessToken,
-      refreshToken,
-    },
+    data: null,
   });
 });
 const getMe = catchAsync(async (req: Request, res: Response) => {
@@ -116,10 +108,7 @@ const refreshToken = catchAsync(async (req: Request, res: Response) => {
     statusCode: httpStatus.OK,
     success: true,
     message: "New tokens generated successfully",
-    data: {
-      accessToken,
-      refreshToken: newRefreshToken,
-    },
+    data: null,
   });
 });
 const forgotPassword = catchAsync(async (req: Request, res: Response) => {
@@ -166,21 +155,10 @@ const googleLogin = catchAsync(async (req: Request, res: Response) => {
     statusCode: httpStatus.OK,
     success: true,
     message: "New tokens generated successfully",
-    data: {
-      accessToken,
-      refreshToken,
-    },
+    data: null,
   });
 });
 const logOut = catchAsync(async (req: Request, res: Response) => {
-  const bearerToken = req.headers.authorization?.startsWith("Bearer ")
-    ? req.headers.authorization.slice(7).trim()
-    : undefined;
-
-  await AuthService.logout({
-    accessToken: bearerToken || req.cookies?.accessToken,
-    refreshToken: req.cookies?.refreshToken,
-  });
   res.clearCookie("accessToken", authCookieOptions);
   res.clearCookie("refreshToken", authCookieOptions);
   sendResponse(res, {

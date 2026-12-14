@@ -24,7 +24,7 @@ import {
   UserStatus,
 } from "../../../generated/prisma/enums";
 import { jwtUtils } from "../../utils/jwt";
-import { JwtPayload, SignOptions } from "jsonwebtoken";
+import { JwtPayload } from "jsonwebtoken";
 import { googleClient } from "../../lib/gogleAuth";
 import { TokenPayload } from "google-auth-library";
 import {
@@ -32,54 +32,10 @@ import {
   registerOtpFailure,
   resetOtpAttempts,
 } from "../../utils/otp";
-import {
-  createTokenJti,
-  isRefreshTokenActive,
-  revokeAccessToken,
-  revokeAllSessions,
-  revokeRefreshToken,
-  storeAccessToken,
-  storeRefreshToken,
-} from "../../utils/refreshToken";
+import { issueTokenPair } from "./auth.utlis";
 
-type TokenUser = {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  role: Role;
-};
 
-const issueTokenPair = async (user: TokenUser) => {
-  const accessJti = createTokenJti();
-  const refreshJti = createTokenJti();
-  const basePayload = {
-    userId: user.id,
-    fristName: user.firstName,
-    lastName: user.lastName,
-    email: user.email,
-    role: user.role,
-  };
 
-  const accessToken = jwtUtils.createToken(
-    { ...basePayload, sid: accessJti },
-    config.jwt_access_secret,
-    config.jwt_access_expires_in as SignOptions,
-  );
-
-  const refreshToken = jwtUtils.createToken(
-    { ...basePayload, jti: refreshJti },
-    config.jwt_refresh_secret,
-    config.jwt_refresh_expires_in as SignOptions,
-  );
-
-  await Promise.all([
-    storeAccessToken(user.id, accessJti),
-    storeRefreshToken(user.id, refreshJti),
-  ]);
-
-  return { accessToken, refreshToken };
-};
 
 const registerStudent = async (payload: IRegisterStudentPayload) => {
   const {
@@ -384,46 +340,7 @@ const refreshToken = async (token: string) => {
     );
   }
 
-  if (!(await isRefreshTokenActive(user.id, data.jti))) {
-    throw new AppError(
-      httpStatus.UNAUTHORIZED,
-      "Session has expired or been revoked. Please log in again.",
-    );
-  }
-
-  // Rotate: the old refresh token is single-use once it has been exchanged.
-  await revokeRefreshToken(user.id, data.jti);
-
   return issueTokenPair(user);
-};
-
-const logout = async (tokens: {
-  accessToken?: string;
-  refreshToken?: string;
-}) => {
-  if (tokens.accessToken) {
-    const verifiedAccess = jwtUtils.verifyToken(
-      tokens.accessToken,
-      config.jwt_access_secret,
-    );
-
-    if (verifiedAccess.success && verifiedAccess.data) {
-      const data = verifiedAccess.data as JwtPayload;
-      await revokeAccessToken(data.userId, data.sid);
-    }
-  }
-
-  if (tokens.refreshToken) {
-    const verifiedRefresh = jwtUtils.verifyToken(
-      tokens.refreshToken,
-      config.jwt_refresh_secret,
-    );
-
-    if (verifiedRefresh.success && verifiedRefresh.data) {
-      const data = verifiedRefresh.data as JwtPayload;
-      await revokeRefreshToken(data.userId, data.jti);
-    }
-  }
 };
 const forgotPassword = async (payload: IForgotPasswordPayload) => {
   const { email } = payload;
@@ -550,9 +467,6 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
   });
 
   await redisClient.del([key]);
-
-  // A password change must invalidate every existing session for the user.
-  await revokeAllSessions(isUserExist.id);
 
   const tempatePath = path.join(
     process.cwd(),
@@ -751,5 +665,4 @@ export const AuthService = {
   forgotPassword,
   resetPassword,
   googleLogin,
-  logout,
 };
