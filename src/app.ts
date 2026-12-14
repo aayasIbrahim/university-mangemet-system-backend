@@ -9,7 +9,7 @@ import helmet from "helmet";
 import httpStatus from "http-status";
 
 import config from "./app/config";
-import { csrfProtection } from "./app/middleware/csrfProtection";
+// import { csrfProtection } from "./app/middleware/csrfProtection";
 import { globalErrorHandler } from "./app/middleware/globalErrorHandler";
 import { notFound } from "./app/middleware/notFound";
 import { apiRateLimiter } from "./app/middleware/rateLimiter";
@@ -33,16 +33,21 @@ import {
 } from "./app/module/payment/payment.route";
 import { AdminRoutes } from "./app/module/admin/admin.route";
 import { HealthRoutes } from "./app/module/health/health.route";
+import { csrfProtection } from "./app/middleware/csrfProtection";
 
 const app: Application = express();
 
-app.set("trust proxy", 1);
+// app.set("trust proxy", 1);
 
-app.use(helmet());
+// app.use(helmet());
+
+const frontendOrigin = config.frontend_url
+  ? new URL(config.frontend_url).origin
+  : undefined;
 
 app.use(
   cors({
-    origin: config.frontend_url,
+    origin: frontendOrigin,
     credentials: true,
   }),
 );

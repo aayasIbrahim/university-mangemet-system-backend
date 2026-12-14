@@ -44,6 +44,8 @@ export const csrfProtection = (
   const originHeader = req.get("origin") ?? req.get("referer");
 
   if (!originHeader) {
+    if (!req.get("sec-fetch-site")) return next();
+
     return next(
       new AppError(
         httpStatus.FORBIDDEN,
