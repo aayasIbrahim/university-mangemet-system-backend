@@ -26,6 +26,11 @@ router.post(
   StudentApplicationController.verifyEmail,
 );
 router.get("/", auth(...reviewers), StudentApplicationController.getAll);
+router.get(
+  "/:applicationId/resume",
+  auth(...reviewers),
+  StudentApplicationController.getResume,
+);
 router.post(
   "/approve",
   auth(...reviewers),

@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { BatchShift, BatchStatus } from "../../../generated/prisma/enums";
+import {
+  BatchShift,
+  BatchStatus,
+  StudentStatus,
+} from "../../../generated/prisma/enums";
 
 const currentYear = new Date().getFullYear();
 
@@ -102,7 +106,39 @@ const UpdateBatchZodSchema = BatchFieldsSchema.partial()
   })
   .superRefine(validateDateOrder);
 
+const BatchIdParamsZodSchema = z.object({
+  batchId: z.string().uuid("Invalid Batch ID format"),
+});
+
+const paginationQueryShape = {
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  sortBy: z.string().optional(),
+  sortOrder: z.enum(["asc", "desc"]).optional(),
+  searchTerm: z.string().trim().max(120).optional(),
+};
+
+const ListBatchesQueryZodSchema = z.object({
+  ...paginationQueryShape,
+  programId: z.string().uuid("Invalid Program ID format").optional(),
+  departmentId: z.string().uuid("Invalid Department ID format").optional(),
+  status: z.nativeEnum(BatchStatus).optional(),
+  shift: z.nativeEnum(BatchShift).optional(),
+  admissionYear: z.coerce.number().int().optional(),
+  currentSemester: z.coerce.number().int().optional(),
+  isActive: z.enum(["true", "false"]).optional(),
+});
+
+const BatchStudentsQueryZodSchema = z.object({
+  ...paginationQueryShape,
+  status: z.nativeEnum(StudentStatus).optional(),
+  semester: z.coerce.number().int().optional(),
+});
+
 export const BatchValidation = {
   CreateBatchZodSchema,
   UpdateBatchZodSchema,
+  BatchIdParamsZodSchema,
+  ListBatchesQueryZodSchema,
+  BatchStudentsQueryZodSchema,
 };

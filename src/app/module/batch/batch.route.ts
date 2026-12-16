@@ -14,27 +14,43 @@ router.post(
   BatchController.createBatch,
 );
 
-router.get("/all-batches", BatchController.getAllBatches);
+router.get(
+  "/all-batches",
+  validateRequest(BatchValidation.ListBatchesQueryZodSchema, "query"),
+  BatchController.getAllBatches,
+);
 
-router.get("/:batchId/students", BatchController.getBatchStudents);
+router.get(
+  "/:batchId/students",
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
+  validateRequest(BatchValidation.BatchStudentsQueryZodSchema, "query"),
+  BatchController.getBatchStudents,
+);
 
 router.patch(
   "/:batchId/promote",
   auth(Role.SUPER_ADMIN, Role.REGISTRAR),
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
   BatchController.promoteBatch,
 );
 
 router.patch(
   "/:batchId/graduate",
   auth(Role.SUPER_ADMIN, Role.REGISTRAR),
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
   BatchController.graduateBatch,
 );
 
-router.get("/:batchId", BatchController.getSingleBatch);
+router.get(
+  "/:batchId",
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
+  BatchController.getSingleBatch,
+);
 
 router.patch(
   "/:batchId",
   auth(Role.SUPER_ADMIN, Role.REGISTRAR, Role.DEPARTMENT_ADMIN),
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
   validateRequest(BatchValidation.UpdateBatchZodSchema),
   BatchController.updateBatch,
 );
@@ -42,6 +58,7 @@ router.patch(
 router.delete(
   "/:batchId",
   auth(Role.SUPER_ADMIN),
+  validateRequest(BatchValidation.BatchIdParamsZodSchema, "params"),
   BatchController.deleteBatch,
 );
 

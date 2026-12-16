@@ -37,9 +37,9 @@ import { csrfProtection } from "./app/middleware/csrfProtection";
 
 const app: Application = express();
 
-// app.set("trust proxy", 1);
+app.set("trust proxy", 1);
 
-// app.use(helmet());
+app.use(helmet());
 
 const frontendOrigin = config.frontend_url
   ? new URL(config.frontend_url).origin

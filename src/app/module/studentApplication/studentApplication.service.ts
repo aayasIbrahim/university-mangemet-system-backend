@@ -27,10 +27,23 @@ import {
   resetOtpAttempts,
 } from "../../utils/otp";
 
-const uploadBufferToCloudinary = (buffer?: Buffer) =>
+const uploadBufferToCloudinary = (
+  buffer: Buffer | undefined,
+  mimeType: string,
+) =>
   new Promise<UploadApiResponse>((resolve, reject) => {
     cloudinary.uploader
-      .upload_stream({ resource_type: "auto" }, (error, result) => {
+      .upload_stream(
+        {
+          resource_type:
+            mimeType === "application/pdf"
+              ? "image"
+              : mimeType.startsWith("image/")
+                ? "image"
+                : "raw",
+          folder: "university-management/student-applications",
+        },
+        (error, result) => {
         if (error) return reject(error);
         if (!result) {
           return reject(
@@ -41,7 +54,8 @@ const uploadBufferToCloudinary = (buffer?: Buffer) =>
           );
         }
         resolve(result);
-      })
+        },
+      )
       .end(buffer);
   });
 
@@ -99,11 +113,13 @@ const apply = async (
       "Active batch not found for the selected program. Please choose a valid batch.",
     );
   const resumeUploadResult = resume
-    ? await uploadBufferToCloudinary(resume.buffer)
+    ? await uploadBufferToCloudinary(resume.buffer, resume.mimetype)
     : null;
 
   const additionalFilesUploadResults = await Promise.all(
-    additionalFiles.map((file) => uploadBufferToCloudinary(file.buffer)),
+    additionalFiles.map((file) =>
+      uploadBufferToCloudinary(file.buffer, file.mimetype),
+    ),
   );
 
   const randomStudentPassword = generateZodCompliantPassword();
@@ -435,10 +451,28 @@ const getAll = () =>
     include: { program: { select: { name: true, code: true } } },
   });
 
+const getResume = async (applicationId: string) => {
+  const application = await prisma.studentApplication.findUnique({
+    where: { id: applicationId },
+    select: {
+      applicationNo: true,
+      resume: true,
+    },
+  });
+
+  if (!application)
+    throw new AppError(httpStatus.NOT_FOUND, "Student application not found.");
+  if (!application.resume)
+    throw new AppError(httpStatus.NOT_FOUND, "Resume file not found.");
+
+  return application;
+};
+
 export const StudentApplicationService = {
   apply,
   verifyEmail,
   approve,
   reject,
   getAll,
+  getResume,
 };

@@ -5,6 +5,7 @@ import { sendResponse } from "../../utils/sendResponse";
 import { StudentApplicationService } from "./studentApplication.service";
 import { StudentApplicationValidation } from "./studentApplication.validation";
 import { AppError } from "../../utils/AppError";
+import config from "../../config";
 
 const apply = catchAsync(async (req: Request, res: Response) => {
   const files = req.files as { [fieldname: string]: Express.Multer.File[] };
@@ -77,14 +78,64 @@ const reject = catchAsync(async (req: Request, res: Response) =>
     ),
   }),
 );
-const getAll = catchAsync(async (_req: Request, res: Response) =>
+const getAll = catchAsync(async (req: Request, res: Response) => {
+  const applications = await StudentApplicationService.getAll();
+  const baseUrl = (
+    config.bak_url || `${req.protocol}://${req.get("host")}`
+  ).replace(/\/$/, "");
+
+  const data = applications.map((application) => ({
+    ...application,
+    resumePreviewUrl: application.resume
+      ? `${baseUrl}/api/v1/student-applications/${application.id}/resume`
+      : null,
+    resumeDownloadUrl: application.resume
+      ? `${baseUrl}/api/v1/student-applications/${application.id}/resume?download=true`
+      : null,
+  }));
+
   sendResponse(res, {
     statusCode: httpStatus.OK,
     success: true,
     message: "Student applications fetched successfully.",
-    data: await StudentApplicationService.getAll(),
-  }),
-);
+    data,
+  });
+});
+
+const getResume = catchAsync(async (req: Request, res: Response) => {
+  const application = await StudentApplicationService.getResume(
+    String(req.params.applicationId),
+  );
+
+  if (!application.resume) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      "No resume is available for this application.",
+    );
+  }
+
+  const upstream = await fetch(application.resume);
+  if (!upstream.ok) {
+    throw new AppError(
+      httpStatus.BAD_GATEWAY,
+      "The stored resume could not be retrieved.",
+    );
+  }
+
+  const contentType =
+    upstream.headers.get("content-type") || "application/octet-stream";
+  const isPdf = contentType.includes("application/pdf");
+  const fileName = `${application.applicationNo}-resume${isPdf ? ".pdf" : ""}`;
+  const download = req.query.download === "true";
+
+  res.setHeader("Content-Type", contentType);
+  res.setHeader(
+    "Content-Disposition",
+    `${download ? "attachment" : "inline"}; filename="${fileName}"`,
+  );
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.send(Buffer.from(await upstream.arrayBuffer()));
+});
 
 export const StudentApplicationController = {
   apply,
@@ -92,4 +143,5 @@ export const StudentApplicationController = {
   approve,
   reject,
   getAll,
+  getResume,
 };
