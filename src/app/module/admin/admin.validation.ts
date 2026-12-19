@@ -20,4 +20,13 @@ const listAuditLogs = z.object({
   entityId: z.string().optional(),
 });
 
-export const AdminValidation = { listUsers, updateUserRole, listAuditLogs };
+const analytics = z.object({
+  period: z.enum(["7d", "30d", "90d", "12m"]).default("30d"),
+});
+
+export const AdminValidation = {
+  listUsers,
+  updateUserRole,
+  listAuditLogs,
+  analytics,
+};

@@ -172,6 +172,121 @@ const getDashboardStats = async () => {
   };
 };
 
+type AnalyticsPeriod = "7d" | "30d" | "90d" | "12m";
+
+const toDistribution = (rows: Array<{ status: string; _count: { _all: number } }>) =>
+  rows.map((row) => ({
+    label: row.status,
+    value: row._count._all,
+  }));
+
+const getAnalytics = async (period: AnalyticsPeriod = "30d") => {
+  const now = new Date();
+  const start = new Date(now);
+
+  if (period === "12m") {
+    start.setUTCMonth(start.getUTCMonth() - 11, 1);
+    start.setUTCHours(0, 0, 0, 0);
+  } else {
+    const days = Number.parseInt(period, 10);
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+    start.setUTCHours(0, 0, 0, 0);
+  }
+
+  const dateFilter = { gte: start, lte: now };
+  const [
+    users,
+    applications,
+    enrollments,
+    payments,
+    invoicesByStatus,
+    applicationsByStatus,
+    enrollmentsByStatus,
+  ] = await Promise.all([
+    prisma.user.findMany({
+      where: { isDeleted: false, createdAt: dateFilter },
+      select: { createdAt: true },
+    }),
+    prisma.studentApplication.findMany({
+      where: { createdAt: dateFilter },
+      select: { createdAt: true },
+    }),
+    prisma.courseEnrollment.findMany({
+      where: { enrolledAt: dateFilter },
+      select: { enrolledAt: true },
+    }),
+    prisma.payment.findMany({
+      where: { isVerified: true, paidAt: dateFilter },
+      select: { paidAt: true, amountPaid: true },
+    }),
+    prisma.invoice.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+    }),
+    prisma.studentApplication.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+    }),
+    prisma.courseEnrollment.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+    }),
+  ]);
+
+  const monthly = period === "12m";
+  const buckets: string[] = [];
+  const bucketKey = (date: Date) =>
+    monthly
+      ? `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
+      : `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+
+  if (monthly) {
+    const cursor = new Date(start);
+    while (cursor <= now) {
+      buckets.push(bucketKey(cursor));
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1, 1);
+    }
+  } else {
+    const cursor = new Date(start);
+    while (cursor <= now) {
+      buckets.push(bucketKey(cursor));
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+  }
+
+  const totals = Object.fromEntries(
+    buckets.map((bucket) => [
+      bucket,
+      { users: 0, applications: 0, enrollments: 0, revenue: 0, payments: 0 },
+    ]),
+  ) as Record<string, { users: number; applications: number; enrollments: number; revenue: number; payments: number }>;
+
+  for (const row of users) totals[bucketKey(row.createdAt)]!.users++;
+  for (const row of applications) totals[bucketKey(row.createdAt)]!.applications++;
+  for (const row of enrollments) totals[bucketKey(row.enrolledAt)]!.enrollments++;
+  for (const row of payments) {
+    const bucket = totals[bucketKey(row.paidAt)]!;
+    bucket.payments++;
+    bucket.revenue += row.amountPaid / 100;
+  }
+
+  const timeSeries = buckets.map((date) => ({
+    date,
+    ...totals[date],
+  }));
+
+  return {
+    period,
+    range: { start: start.toISOString(), end: now.toISOString() },
+    timeSeries,
+    distributions: {
+      invoiceStatus: toDistribution(invoicesByStatus),
+      applicationStatus: toDistribution(applicationsByStatus),
+      enrollmentStatus: toDistribution(enrollmentsByStatus),
+    },
+  };
+};
+
 const getAuditLogs = async (
   query: PageQuery & { action?: string; entity?: string; entityId?: string },
 ) => {
@@ -211,5 +326,6 @@ export const AdminService = {
   listUsers,
   updateUserRole,
   getDashboardStats,
+  getAnalytics,
   getAuditLogs,
 };

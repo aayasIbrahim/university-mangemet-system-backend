@@ -22,6 +22,12 @@ router.patch(
 );
 router.get("/dashboard-stats", adminOnly, AdminController.getDashboardStats);
 router.get(
+  "/analytics",
+  adminOnly,
+  validateRequest(AdminValidation.analytics, "query"),
+  AdminController.getAnalytics,
+);
+router.get(
   "/audit-logs",
   adminOnly,
   validateRequest(AdminValidation.listAuditLogs, "query"),
