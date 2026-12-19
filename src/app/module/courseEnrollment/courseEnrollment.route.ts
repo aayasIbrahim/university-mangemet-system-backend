@@ -32,13 +32,13 @@ router.patch(
 router.get(
   "/my-enrollments",
   auth(Role.DEPARTMENT_ADMIN, Role.SUPER_ADMIN, Role.INSTRUCTOR, Role.STUDENT),
-  CourseEnrollmentController.getMyEnrollments,
+  CourseEnrollmentController.getEnrollments,
 );
 
 router.get(
   "/my-courses",
   auth(Role.STUDENT),
-  CourseEnrollmentController.getMyEnrollments,
+  CourseEnrollmentController.getEnrollments,
 );
 
 export const CourseEnrollmentRoutes = router;

@@ -212,7 +212,7 @@ const dropEnrolledCourse = async (
   });
 };
 
-const getMyEnrollments = async (
+const getEnrollments = async (
   filters: { studentId?: string; instructorId?: string },
   query: IQuery,
 ) => {
@@ -251,6 +251,20 @@ const getMyEnrollments = async (
         course: { select: { title: true, code: true, credits: true } },
         section: { select: { sectionName: true, roomNumber: true } },
         semester: { select: { name: true, code: true, isCurrent: true } },
+        student: {
+          select: {
+            id: true,
+            studentIdNo: true,
+            user: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
+            },
+          },
+        },
       },
     }),
     prisma.courseEnrollment.count({ where: whereConditions }),
@@ -266,5 +280,5 @@ export const CourseEnrollmentService = {
   enrollInCourse,
   updateEnrollmentMarks,
   dropEnrolledCourse,
-  getMyEnrollments,
+  getEnrollments,
 };

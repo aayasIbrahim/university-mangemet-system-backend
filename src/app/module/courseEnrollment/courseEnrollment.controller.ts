@@ -97,7 +97,7 @@ const dropEnrolledCourse = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
-const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
+const getEnrollments = catchAsync(async (req: Request, res: Response) => {
   const currentUser = req.user!;
   const requestedStudentId = req.query.studentId as string | undefined;
 
@@ -134,17 +134,13 @@ const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
     instructorId = instructorProfile.id;
     studentId = requestedStudentId;
   } else {
+    // Super admins and department admins may optionally narrow the list to a
+    // single student. Omitting `studentId` returns every enrollment instead of
+    // failing, which is what the admin dashboard needs.
     studentId = requestedStudentId;
-
-    if (!studentId) {
-      throw new AppError(
-        httpStatus.BAD_REQUEST,
-        "Student ID is required for this request.",
-      );
-    }
   }
 
-  const result = await CourseEnrollmentService.getMyEnrollments(
+  const result = await CourseEnrollmentService.getEnrollments(
     { studentId, instructorId },
     req.query,
   );
@@ -161,6 +157,6 @@ const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
 export const CourseEnrollmentController = {
   enrollInCourse,
   dropEnrolledCourse,
-  getMyEnrollments,
+  getEnrollments,
   updateEnrollmentMarks,
 };
